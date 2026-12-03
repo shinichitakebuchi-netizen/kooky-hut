@@ -81,7 +81,7 @@ object Glass {
     }
 
     // ガラスの板
-    class Panel(private val host: View, private val root: View, private val radiusPx: Float) : Drawable() {
+    class Panel(private val host: View, private val root: View, private val radiusPx: Float, private val levelOverride: Int = -1) : Drawable() {
         private val d = host.resources.displayMetrics.density
         private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -109,7 +109,7 @@ object Glass {
                 c.drawBitmap(bl, null, RectF(-ox, -oy, -ox + root.width, -oy + root.height), bmpPaint)
             }
             // 2. うすい色を重ねる（クリア／標準／色付き）
-            val tint = when (level) { 0 -> 0.06f; 2 -> 0.55f; else -> 0.22f }
+            val tint = when (if (levelOverride >= 0) levelOverride else level) { 0 -> 0.06f; 2 -> 0.55f; 3 -> 0.72f; else -> 0.22f }
             fill.shader = null
             fill.color = if (light) Color.WHITE else Color.BLACK
             fill.alpha = (tint * 255).toInt()

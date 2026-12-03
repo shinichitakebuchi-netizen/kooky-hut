@@ -1,0 +1,194 @@
+package com.kooky.launcher
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.view.MotionEvent
+import android.view.View
+import android.widget.FrameLayout
+import kotlin.math.abs
+
+// いちばん外側の枠
+//  ・アイコンをドラッグしている間は、指の動きを全部ここで受け取る
+//  ・画面のいちばん上から下へなぞると、通知（右寄りならクイック設定）を開く
+class RootLayout(context: Context) : FrameLayout(context) {
+    var dragHandler: ((MotionEvent) -> Boolean)? = null
+    var onTopSwipe: ((Float) -> Boolean)? = null
+    var topZone = 0
+    private var topStart = false
+    private var fired = false
+    private var sx = 0f; private var sy = 0f
+    private val d = resources.displayMetrics.density
+    val dragging get() = dragHandler != null
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (dragHandler != null) return true
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { topStart = ev.y < topZone; fired = false; sx = ev.x; sy = ev.y }
+            MotionEvent.ACTION_MOVE -> if (topStart && !fired && ev.y - sy > 14 * d && abs(ev.x - sx) < ev.y - sy) {
+                if (onTopSwipe?.invoke(sx / maxOf(1, width)) == true) { fired = true; return true }
+                topStart = false
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        dragHandler?.let { return it(ev) }
+        if (fired) return true
+        return super.onTouchEvent(ev)
+    }
+}
+
+// アプリのアイコン1つ（またはフォルダ）。右上に通知の数。押している間は少し暗く
+class IconView(context: Context, val iconPx: Int) : View(context) {
+    var bitmap: Bitmap? = null
+    var folder: List<Bitmap>? = null
+    var badge = 0
+    var glassRoot: View? = null
+    var lightGlass = true
+    val pad = (iconPx * 0.15f).toInt()
+    private val d = resources.displayMetrics.density
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val shape by lazy { Ios.squircle(iconPx.toFloat()) }
+
+    init { isClickable = true }
+
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(iconPx + pad * 2, iconPx + pad * 2)
+
+    override fun setPressed(pressed: Boolean) { super.setPressed(pressed); invalidate() }
+
+    override fun onDraw(c: Canvas) {
+        val s = iconPx.toFloat()
+        c.save(); c.translate(pad.toFloat(), pad.toFloat())
+        val f = folder
+        if (f != null) {
+            // フォルダ：すりガラスの板に、小さなアイコンを 3×3
+            c.save(); c.clipPath(shape)
+            val bl = Glass.blur; val root = glassRoot
+            if (bl != null && root != null && root.width > 0) {
+                val a = IntArray(2); getLocationInWindow(a)
+                val b = IntArray(2); root.getLocationInWindow(b)
+                val ox = (a[0] - b[0] + pad).toFloat(); val oy = (a[1] - b[1] + pad).toFloat()
+                c.drawBitmap(bl, null, RectF(-ox, -oy, -ox + root.width, -oy + root.height), p)
+            }
+            c.drawColor(if (lightGlass) Color.argb(95, 255, 255, 255) else Color.argb(70, 255, 255, 255))
+            c.restore()
+            val inner = s * 0.13f; val gap = s * 0.065f
+            val m = (s - inner * 2 - gap * 2) / 3
+            f.take(9).forEachIndexed { i, b ->
+                val x = inner + (i % 3) * (m + gap); val y = inner + (i / 3) * (m + gap)
+                c.drawBitmap(b, null, RectF(x, y, x + m, y + m), p)
+            }
+        } else bitmap?.let { c.drawBitmap(it, null, RectF(0f, 0f, s, s), p) }
+        if (isPressed) {
+            c.save(); c.clipPath(shape); c.drawColor(Color.argb(90, 0, 0, 0)); c.restore()
+        }
+        c.restore()
+        if (badge > 0) Ios.badge(c, pad + s - 2f * d, pad + 2f * d, badge, d)
+    }
+
+    // 親（root）の中での、アイコン本体の四角
+    fun iconRect(root: View): RectF {
+        val a = IntArray(2); getLocationInWindow(a)
+        val b = IntArray(2); root.getLocationInWindow(b)
+        val l = (a[0] - b[0] + pad).toFloat(); val t = (a[1] - b[1] + pad).toFloat()
+        return RectF(l, t, l + iconPx * scaleX, t + iconPx * scaleY)
+    }
+}
+
+// 小さな記号
+class GlyphView(context: Context, private val type: String, private val color: Int) : View(context) {
+    override fun onDraw(c: Canvas) = Ios.glyph(c, type, 0f, 0f, minOf(width, height).toFloat(), color)
+}
+
+// 設定の行の左にある、色付きの角丸に白い記号
+class GlyphBox(context: Context, private val type: String, private val bg: Int) : View(context) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(c: Canvas) {
+        val s = minOf(width, height).toFloat()
+        p.color = bg
+        c.drawPath(Ios.squircle(s), p)
+        Ios.glyph(c, type, s * 0.18f, s * 0.18f, s * 0.64f, Color.WHITE)
+    }
+}
+
+// ドックの上の「検索」。ページをめくった直後と編集中は、ページの点
+class PillView(context: Context) : View(context) {
+    var label = "検索"
+    var wide = false
+    var ink = Color.WHITE
+    var persistentDots = false
+        set(v) { field = v; invalidate() }
+    var font: Typeface = Typeface.DEFAULT
+    private var dotsUntil = 0L
+    private var page = 0; private var pages = 1
+    private val d = resources.displayMetrics.density
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init { isClickable = true }
+
+    fun showDots(cur: Int, total: Int, quiet: Boolean = false) {
+        page = cur; pages = total
+        if (!quiet && cur in 0 until total && total > 1) {
+            dotsUntil = System.currentTimeMillis() + 1400
+            postDelayed({ invalidate() }, 1450)
+        }
+        invalidate()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val dots = !wide && pages > 1 && (persistentDots || System.currentTimeMillis() < dotsUntil)
+        if (dots) {
+            val gap = 13f * d
+            val x0 = w / 2 - (pages - 1) * gap / 2
+            for (i in 0 until pages) {
+                p.color = if (i == page) ink else (ink and 0x00FFFFFF) or 0x66000000
+                c.drawCircle(x0 + i * gap, h / 2, 3.5f * d, p)
+            }
+            return
+        }
+        p.color = ink
+        p.textSize = (if (wide) 16.5f else 14.5f) * d
+        p.typeface = Typeface.create(font, if (wide) Typeface.NORMAL else Typeface.BOLD)
+        p.alpha = if (wide) 200 else 255
+        val tw = p.measureText(label)
+        val iconW = (if (wide) 15f else 13f) * d
+        val x = if (wide) 12f * d else (w - (iconW + 5f * d + tw)) / 2
+        Ios.magnifier(c, x, h / 2 - iconW / 2, iconW, p.color)
+        c.drawText(label, x + iconW + 6f * d, h / 2 - (p.descent() + p.ascent()) / 2, p)
+    }
+}
+
+// アプリを開くとき・戻るときの、アイコンが広がる／縮む板
+class ZoomView(context: Context) : View(context) {
+    var from = RectF()
+    var color = Color.WHITE
+    var icon: Bitmap? = null
+    var k = 0f
+        set(v) { field = v; invalidate() }
+    var startRadius = 0f
+    private val d = resources.displayMetrics.density
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val l = from.left * (1 - k); val t = from.top * (1 - k)
+        val r = from.right + (w - from.right) * k; val b = from.bottom + (h - from.bottom) * k
+        val rad = startRadius + (44f * d - startRadius) * k
+        p.color = color; p.alpha = 255
+        c.drawRoundRect(l, t, r, b, rad, rad, p)
+        val ic = icon ?: return
+        val a = (1f - k * 1.7f).coerceIn(0f, 1f)
+        if (a <= 0f) return
+        val s = from.width() * (1 + k * 0.9f)
+        val cx = (l + r) / 2; val cy = (t + b) / 2
+        p.alpha = (a * 255).toInt()
+        c.drawBitmap(ic, null, RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2), p)
+    }
+}
