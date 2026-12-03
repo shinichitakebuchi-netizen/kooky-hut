@@ -39,7 +39,7 @@ object Ios {
     }
 
     // アプリのアイコンを、iOS の形に切り抜いて描く
-    fun appIcon(icon: Drawable?, sizePx: Int): Bitmap {
+    fun appIcon(icon: Drawable?, sizePx: Int, shine: Boolean = false): Bitmap {
         val b = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         val s = sizePx.toFloat()
@@ -58,7 +58,35 @@ object Ios {
             icon.draw(c)
         }
         c.restore()
+        if (shine) shine(c, s)
         return b
+    }
+
+    // iOS 26〜27 の、ふちに光が当たったアイコン
+    //  ・左上と右下のふちが明るく光る（ガラスのふちのハイライト）
+    //  ・上のほうにうっすらツヤ
+    //  ・いちばん外側にごく細い影の線（白いアイコンでも形が分かる）
+    fun shine(c: Canvas, s: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val shape = squircle(s)
+        // ツヤ
+        c.save(); c.clipPath(shape)
+        p.shader = LinearGradient(0f, 0f, 0f, s * 0.55f, Color.argb(60, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, s, s, p)
+        // 下のふちに、ほんのり影（立体感）
+        p.shader = LinearGradient(0f, s * 0.78f, 0f, s, Color.argb(0, 0, 0, 0), Color.argb(28, 0, 0, 0), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, s, s, p)
+        c.restore()
+        // ふちの光
+        val w = s * 0.026f
+        p.style = Paint.Style.STROKE; p.strokeWidth = w
+        p.shader = LinearGradient(0f, 0f, s, s,
+            intArrayOf(Color.argb(235, 255, 255, 255), Color.argb(90, 255, 255, 255), Color.argb(0, 255, 255, 255), Color.argb(70, 255, 255, 255), Color.argb(190, 255, 255, 255)),
+            floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f), Shader.TileMode.CLAMP)
+        c.drawPath(squircle(s, w / 2 + s * 0.006f), p)
+        // 外側の細い線
+        p.shader = null; p.strokeWidth = s * 0.008f; p.color = Color.argb(38, 0, 0, 0)
+        c.drawPath(squircle(s, s * 0.004f), p)
     }
 
     // 色付きの板に白い記号（設定など、Hut の中の項目用）
@@ -70,6 +98,7 @@ object Ios {
         p.shader = LinearGradient(0f, 0f, 0f, s, top, bottom, Shader.TileMode.CLAMP)
         c.drawPath(squircle(s), p)
         glyph(c, s)
+        shine(c, s)
         return b
     }
 

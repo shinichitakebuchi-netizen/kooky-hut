@@ -242,6 +242,7 @@ class MainActivity : Activity() {
         iosBar = prefs.getBoolean("ios_bar", true)
         widgetGlass = prefs.getBoolean("widget_glass", false)
         calEvents = prefs.getBoolean("cal_events", false)
+        iconShine = prefs.getBoolean("icon_shine", true)
         isLight = ThemeClock.isLight(this, prefs.getInt("theme", 2))
     }
 
@@ -348,7 +349,9 @@ class MainActivity : Activity() {
         val rev = prefs.getInt("rev", 0)
         if (rev != seenRev) {
             seenRev = rev
+            val oldShine = iconShine
             loadSettings(); setupWindow()
+            if (oldShine != iconShine) loadApps()
             if (prefs.getBoolean("relayout", false)) { prefs.edit().remove("relayout").apply(); if (apps.isNotEmpty()) restoreLayout() }
             loadEvents()
             applyTheme()
@@ -391,14 +394,16 @@ class MainActivity : Activity() {
 
     // ========================================================
     // アプリ・ショートカットの読み込み
+    private var iconShine = true
     private fun loadApps() {
+        val shine = iconShine
         thread {
             val list = try { la.getActivityList(null, me) } catch (e: Exception) { emptyList<LauncherActivityInfo>() }
             val map = LinkedHashMap<String, App>()
             for (info in list) {
                 if (info.componentName.packageName == packageName) continue
                 val key = info.componentName.flattenToShortString()
-                val bmp = try { Ios.appIcon(info.getIcon(0), iconPx) } catch (e: Exception) { Ios.appIcon(null, iconPx) }
+                val bmp = try { Ios.appIcon(info.getIcon(0), iconPx, shine) } catch (e: Exception) { Ios.appIcon(null, iconPx, shine) }
                 val ai: ApplicationInfo = info.applicationInfo
                 val inst = try { packageManager.getPackageInfo(info.componentName.packageName, 0).firstInstallTime } catch (e: Exception) { 0L }
                 map[key] = App(key, info.label.toString(), info.componentName.packageName, info.componentName, bmp, ai.category, inst)
@@ -409,7 +414,7 @@ class MainActivity : Activity() {
                     la.getShortcuts(q, me)?.forEach { si ->
                         val key = "s:${si.`package`}/${si.id}"
                         val dr = try { la.getShortcutIconDrawable(si, resources.displayMetrics.densityDpi) } catch (e: Exception) { null }
-                        map[key] = App(key, si.shortLabel?.toString() ?: "", si.`package`, si.activity, Ios.appIcon(dr, iconPx), -1, 0L, si.id)
+                        map[key] = App(key, si.shortLabel?.toString() ?: "", si.`package`, si.activity, Ios.appIcon(dr, iconPx, shine), -1, 0L, si.id)
                     }
                 }
             } catch (e: Exception) {}

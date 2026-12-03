@@ -83,6 +83,7 @@ class IconView(context: Context, val iconPx: Int) : View(context) {
                 val x = inner + (i % 3) * (m + gap); val y = inner + (i / 3) * (m + gap)
                 c.drawBitmap(b, null, RectF(x, y, x + m, y + m), p)
             }
+            Ios.shine(c, s)
         } else bitmap?.let { c.drawBitmap(it, null, RectF(0f, 0f, s, s), p) }
         if (isPressed) {
             c.save(); c.clipPath(shape); c.drawColor(Color.argb(90, 0, 0, 0)); c.restore()

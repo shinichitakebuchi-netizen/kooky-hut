@@ -337,6 +337,7 @@ class SettingsActivity : Activity() {
         val p = page("ホーム画面とApp ライブラリ", "設定")
         group(p, "ホーム画面")
         switch("App の名前を表示", prefs.getBoolean("labels", true)) { prefs.edit().putBoolean("labels", it).apply(); bump(); refresh() }
+        switch("アイコンのふちの光（iOS 27風）", prefs.getBoolean("icon_shine", true)) { prefs.edit().putBoolean("icon_shine", it).apply(); bump(); refresh() }
         val hiddenN = prefs.getString("hidden", "")!!.split("\n").count { it.isNotEmpty() }
         row("取り除いたAppをホームに戻す", value = if (hiddenN == 0) "なし" else "$hiddenN") {
             prefs.edit().putString("hidden", "").putBoolean("relayout", true).apply(); bump(); refresh()
