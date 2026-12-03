@@ -191,3 +191,30 @@ class ZoomView(context: Context) : View(context) {
         c.drawBitmap(ic, null, RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2), p)
     }
 }
+
+// ほかのアプリのウィジェットを包む枠
+//  ・ふつうのとき：中のボタンはそのまま押せる。長押しだけ横取りしてメニューを出す
+//  ・編集中：指の動きを全部横取り（ドラッグ用の OnTouchListener に渡す）
+class WidgetFrame(context: Context) : FrameLayout(context) {
+    var editMode = false
+    var onLong: (() -> Unit)? = null
+    private var fired = false
+    private var sx = 0f; private var sy = 0f
+    private val slop = 10 * resources.displayMetrics.density
+    private val longR = Runnable { fired = true; performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); onLong?.invoke() }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (editMode) return true
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { fired = false; sx = ev.x; sy = ev.y; removeCallbacks(longR); postDelayed(longR, 450) }
+            MotionEvent.ACTION_MOVE -> if (abs(ev.x - sx) > slop || abs(ev.y - sy) > slop) removeCallbacks(longR)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(longR)
+        }
+        return fired
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) removeCallbacks(longR)
+        return editMode || fired || super.onTouchEvent(ev)
+    }
+}

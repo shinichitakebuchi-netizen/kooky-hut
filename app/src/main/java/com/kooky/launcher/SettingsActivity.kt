@@ -349,7 +349,7 @@ class SettingsActivity : Activity() {
                 .setTitle("ホーム画面のレイアウトをリセットしますか？")
                 .setMessage("並び順・フォルダ・ドック・ウィジェットが最初の状態に戻ります。")
                 .setPositiveButton("リセット") { _, _ ->
-                    prefs.edit().remove("order").remove("dock").remove("hidden").remove("folders").remove("v3")
+                    prefs.edit().remove("order").remove("pos").remove("dock").remove("hidden").remove("folders").remove("v3")
                         .putBoolean("home_widgets", true).putBoolean("relayout", true).apply(); bump()
                     Toast.makeText(this, "リセットしました", Toast.LENGTH_SHORT).show()
                 }
