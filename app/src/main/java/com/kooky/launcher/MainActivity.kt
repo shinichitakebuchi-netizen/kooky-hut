@@ -45,6 +45,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import android.provider.CalendarContract
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -764,10 +765,29 @@ class MainActivity : Activity() {
     private fun widgetTap(type: String) {
         when (type) {
             "weather" -> openWeatherApp()
-            "calendar" -> safeStart(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR))
-            "clock" -> safeStart(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
-            "battery" -> safeStart(Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
+            "calendar" -> openAny(listOf(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR)),
+                listOf("com.samsung.android.calendar", "com.google.android.calendar", "com.android.calendar"), listOf("カレンダー", "Calendar"))
+            "clock" -> openAny(listOf(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)),
+                listOf("com.sec.android.app.clockpackage", "com.google.android.deskclock", "com.android.deskclock"), listOf("時計", "Clock"))
+            "battery" -> openAny(listOf(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)), emptyList(), emptyList())
         }
+    }
+
+    // 開けるものを順に試す：決まった呼び出し → 機種ごとのアプリ → 名前が合うアプリ
+    private fun openAny(intents: List<Intent>, pkgs: List<String>, labels: List<String>) {
+        // 1. ホームに出ているアプリから（いちばん確実）
+        for (p in pkgs) apps.values.firstOrNull { it.pkg == p && it.shortcutId == null }?.let { launch(it.key, null); return }
+        // 2. 決まった呼び出し（開ける相手がいるときだけ）
+        for (i in intents) {
+            try {
+                if (i.resolveActivity(packageManager) != null) { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return }
+            } catch (e: Exception) {}
+        }
+        // 3. 名前が合うアプリ
+        for (l in labels) apps.values.firstOrNull { it.shortcutId == null && it.label.equals(l, true) }?.let { launch(it.key, null); return }
+        for (l in labels) apps.values.firstOrNull { it.shortcutId == null && it.label.contains(l, true) }?.let { launch(it.key, null); return }
+        // 4. それでもだめなら、とりあえず呼んでみる
+        intents.firstOrNull()?.let { safeStart(it) }
     }
 
     private fun suggestionsView(n: Int): View {
