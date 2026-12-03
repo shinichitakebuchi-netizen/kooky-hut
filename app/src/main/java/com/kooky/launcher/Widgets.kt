@@ -61,7 +61,7 @@ abstract class WidgetView(context: Context) : View(context) {
         }
         c.drawText(t, x, y, tp)
     }
-    protected val pad get() = width * 0.1f
+    protected val pad get() = minOf(width, height) * 0.1f
 }
 
 // ---------- カレンダー（小）：赤い曜日、大きな日付、今日の予定 ----------
@@ -152,7 +152,7 @@ class ClockWidget(context: Context) : WidgetView(context) {
             val y = cy - (r * 0.72f * cos(a)).toFloat() - (tp.descent() + tp.ascent()) / 2
             text(c, "$i", cx + (r * 0.72f * sin(a)).toFloat(), y, r * 0.2f / d, ink, align = Paint.Align.CENTER)
         }
-        text(c, "東京", cx, cy + r * 0.42f, r * 0.13f / d, sub, bold = true, align = Paint.Align.CENTER)
+        text(c, "東京", cx, cy - r * 0.36f, r * 0.13f / d, sub, bold = true, align = Paint.Align.CENTER)
         val h = now.get(Calendar.HOUR) + now.get(Calendar.MINUTE) / 60f
         val m = now.get(Calendar.MINUTE) + now.get(Calendar.SECOND) / 60f
         val s = now.get(Calendar.SECOND)

@@ -123,6 +123,7 @@ class MainActivity : Activity() {
 
     // ---------- 画面の部品 ----------
     private lateinit var root: RootLayout
+    private lateinit var home: FrameLayout
     private lateinit var wallView: ImageView
     private lateinit var blurLayer: FrameLayout
     private lateinit var blurImage: ImageView
@@ -156,24 +157,26 @@ class MainActivity : Activity() {
         navInset = resources.getIdentifier("navigation_bar_height", "dimen", "android").let { if (it > 0) resources.getDimensionPixelSize(it) else dp(16) }
 
         root = RootLayout(this)
+        home = FrameLayout(this)
+        root.addView(home, FrameLayout.LayoutParams(-1, -1))
         wallView = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        root.addView(wallView, FrameLayout.LayoutParams(-1, -1))
+        home.addView(wallView, FrameLayout.LayoutParams(-1, -1))
         // 今日・App ライブラリのときの、ぼかした背景
         blurLayer = FrameLayout(this).apply { alpha = 0f }
         blurImage = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
         blurTint = View(this)
         blurLayer.addView(blurImage, FrameLayout.LayoutParams(-1, -1))
         blurLayer.addView(blurTint, FrameLayout.LayoutParams(-1, -1))
-        root.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
+        home.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
         pager = Pager(this)
-        root.addView(pager, FrameLayout.LayoutParams(-1, -1))
+        home.addView(pager, FrameLayout.LayoutParams(-1, -1))
         dockView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
-        root.addView(dockView)
+        home.addView(dockView)
         pill = PillView(this).apply { font = this@MainActivity.font; setOnClickListener { if (!editMode) openSpotlight() } }
-        root.addView(pill)
+        home.addView(pill)
         editBtn = glassButton("編集") { openSettings() }
         doneBtn = glassButton("完了") { setEdit(false) }
-        root.addView(editBtn); root.addView(doneBtn)
+        home.addView(editBtn); home.addView(doneBtn)
         statusBar = StatusBarView(this).apply { font = this@MainActivity.font }
         root.addView(statusBar)
         setContentView(root)
@@ -247,7 +250,7 @@ class MainActivity : Activity() {
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or (if (iosBar) View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0)
         }
-        statusBar.visibility = if (iosBar) View.VISIBLE else View.GONE
+        statusBar.visibility = if (iosBar && !editMode) View.VISIBLE else View.GONE
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -265,8 +268,10 @@ class MainActivity : Activity() {
             bottomMargin = navInset + dp(6) + dockH + dp(12)
         }
         val bm = (side + (cw - iconPx) / 2 - dp(4)).toInt()
-        editBtn.layoutParams = FrameLayout.LayoutParams(-2, dp(34), Gravity.TOP or Gravity.START).apply { topMargin = statusH + dp(6); leftMargin = bm }
-        doneBtn.layoutParams = FrameLayout.LayoutParams(-2, dp(34), Gravity.TOP or Gravity.END).apply { topMargin = statusH + dp(6); rightMargin = bm }
+        val bh = dp(32)
+        val bt = ((statusH - bh) / 2).coerceAtLeast(dp(4)) + dp(2)
+        editBtn.layoutParams = FrameLayout.LayoutParams(-2, bh, Gravity.TOP or Gravity.START).apply { topMargin = bt; leftMargin = bm }
+        doneBtn.layoutParams = FrameLayout.LayoutParams(-2, bh, Gravity.TOP or Gravity.END).apply { topMargin = bt; rightMargin = bm }
         statusBar.layoutParams = FrameLayout.LayoutParams(-1, statusH, Gravity.TOP)
         dockView.post { dockView.background = Glass.Panel(dockView, root, dockH * 0.42f) }
         pill.post { pill.background = Glass.Panel(pill, root, pillH / 2f) }
@@ -479,7 +484,7 @@ class MainActivity : Activity() {
         }
         for (b in listOf(editBtn, doneBtn)) {
             b.setTextColor(inkC)
-            b.post { b.background = Glass.Panel(b, root, dpf(17f), 3) }
+            b.post { b.background = Glass.Panel(b, root, b.height / 2f, 3) }
         }
         dockView.background?.invalidateSelf(); pill.background?.invalidateSelf()
     }
@@ -522,7 +527,7 @@ class MainActivity : Activity() {
     private fun applyBlur() {
         if (Build.VERSION.SDK_INT < 31) return
         val fx = if (blurAmt < 0.5f) null else RenderEffect.createBlurEffect(blurAmt, blurAmt, Shader.TileMode.CLAMP)
-        for (v in listOf(wallView, blurLayer, pager, dockView, pill, editBtn, doneBtn)) v.setRenderEffect(fx)
+        home.setRenderEffect(fx)
     }
 
     // ========================================================
@@ -562,6 +567,7 @@ class MainActivity : Activity() {
         pill.showDots(pager.current - firstHome, homePages, quiet = true)
         editBtn.visibility = if (editMode) View.VISIBLE else View.GONE
         doneBtn.visibility = editBtn.visibility
+        statusBar.visibility = if (iosBar && !editMode) View.VISIBLE else View.GONE
     }
 
     private fun gridTop() = statusH + dp(6)
@@ -1377,8 +1383,7 @@ class MainActivity : Activity() {
         }
         sc.addView(grid)
         val rowH = iconPx + iconPad + dp(30)
-        val rows = ((keys.size + 2) / 3).coerceIn(1, 3)
-        val ph = dp(28) + rowH * rows
+        val ph = maxOf(pw, dp(28) + rowH * 3)
         panel.addView(sc, FrameLayout.LayoutParams(-1, -1))
         col.addView(panel, LinearLayout.LayoutParams(pw, ph))
         fl.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -1528,8 +1533,7 @@ class MainActivity : Activity() {
         showOverlay(fl)
         imeTarget = bar
         results.translationY = -dpf(20f); results.animate().translationY(0f).setDuration(260).setInterpolator(ease).start()
-        field.requestFocus()
-        field.postDelayed({ (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0) }, 100)
+        showKeyboard(field)
         // キーボードの高さが取れない端末向け：取れなければ入力欄を上に
         main.postDelayed({
             if (imeTarget === bar && imeH == 0 && overlay === fl) {
@@ -1538,7 +1542,19 @@ class MainActivity : Activity() {
                 fl.addView(bar, FrameLayout.LayoutParams(-1, dp(46), Gravity.TOP).apply { setMargins(dp(16), statusH + dp(8), dp(16), 0) })
                 results.setPadding(dp(16), statusH + dp(62), dp(16), dp(40))
             }
-        }, 900)
+        }, 1300)
+    }
+
+    private fun showKeyboard(et: EditText) {
+        et.requestFocus()
+        val show = Runnable {
+            if (overlay == null) return@Runnable
+            et.requestFocus()
+            if (Build.VERSION.SDK_INT >= 30) window.insetsController?.show(WindowInsets.Type.ime())
+            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
+        }
+        et.postDelayed(show, 120)
+        et.postDelayed({ if (imeH == 0) show.run() }, 500)
     }
 
     private fun webSearch(q: String) {
@@ -1706,8 +1722,7 @@ class MainActivity : Activity() {
         })
         render("")
         showOverlay(fl)
-        field.requestFocus()
-        field.postDelayed({ (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0) }, 100)
+        showKeyboard(field)
     }
 
     // ========================================================

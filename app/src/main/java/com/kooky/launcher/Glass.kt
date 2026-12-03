@@ -38,8 +38,7 @@ object Glass {
         val scaled = Bitmap.createScaledBitmap(src, maxOf(1, sw), maxOf(1, sh), true)
         val b = Bitmap.createBitmap(scaled, maxOf(0, (sw - w) / 2), maxOf(0, (sh - h) / 2), minOf(w, sw), minOf(h, sh))
         wall = b
-        val small = Bitmap.createScaledBitmap(b, maxOf(1, b.width / 16), maxOf(1, b.height / 16), true)
-        blur = Bitmap.createScaledBitmap(small, maxOf(1, b.width / 5), maxOf(1, b.height / 5), true)
+        blur = makeBlur(b)
     }
 
     fun makeWallpaper(w: Int, h: Int, isLight: Boolean, preset: Int = 0) {
@@ -74,10 +73,49 @@ object Glass {
             c.drawCircle(cx, cy, rr, p)
         }
         wall = b
-        // ぼかし：小さく縮めてから、なめらかに引き伸ばす（2回）
-        val small = Bitmap.createScaledBitmap(b, maxOf(1, w / 14), maxOf(1, h / 14), true)
-        val mid = Bitmap.createScaledBitmap(small, maxOf(1, w / 5), maxOf(1, h / 5), true)
-        blur = mid
+        blur = makeBlur(b)
+    }
+
+    // ちゃんとしたぼかし：半分ずつ縮めて（色が平均される）1/8 にしてから、ならし（ボックスぼかし）を3回
+    // 小さいまま持っておき、描くときになめらかに引き伸ばす
+    private fun makeBlur(src: Bitmap): Bitmap {
+        var b = src
+        var w = src.width; var h = src.height
+        val target = maxOf(1, src.width / 8)
+        while (w / 2 >= target) { w /= 2; h = maxOf(1, h / 2); b = Bitmap.createScaledBitmap(b, w, h, true) }
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        val r = maxOf(2, w / 22)
+        repeat(3) { boxBlur(px, w, h, r) }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun boxBlur(px: IntArray, w: Int, h: Int, r: Int) {
+        val out = IntArray(px.size)
+        val n = r * 2 + 1
+        // 横
+        for (y in 0 until h) {
+            val row = y * w
+            var sa = 0; var sr = 0; var sg = 0; var sb = 0
+            for (i in -r..r) { val c = px[row + i.coerceIn(0, w - 1)]; sa += c ushr 24; sr += (c shr 16) and 255; sg += (c shr 8) and 255; sb += c and 255 }
+            for (x in 0 until w) {
+                out[row + x] = ((sa / n) shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
+                val o = px[row + (x - r).coerceIn(0, w - 1)]; val a = px[row + (x + r + 1).coerceIn(0, w - 1)]
+                sa += (a ushr 24) - (o ushr 24); sr += ((a shr 16) and 255) - ((o shr 16) and 255)
+                sg += ((a shr 8) and 255) - ((o shr 8) and 255); sb += (a and 255) - (o and 255)
+            }
+        }
+        // 縦
+        for (x in 0 until w) {
+            var sa = 0; var sr = 0; var sg = 0; var sb = 0
+            for (i in -r..r) { val c = out[i.coerceIn(0, h - 1) * w + x]; sa += c ushr 24; sr += (c shr 16) and 255; sg += (c shr 8) and 255; sb += c and 255 }
+            for (y in 0 until h) {
+                px[y * w + x] = ((sa / n) shl 24) or ((sr / n) shl 16) or ((sg / n) shl 8) or (sb / n)
+                val o = out[(y - r).coerceIn(0, h - 1) * w + x]; val a = out[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                sa += (a ushr 24) - (o ushr 24); sr += ((a shr 16) and 255) - ((o shr 16) and 255)
+                sg += ((a shr 8) and 255) - ((o shr 8) and 255); sb += (a and 255) - (o and 255)
+            }
+        }
     }
 
     // ガラスの板
