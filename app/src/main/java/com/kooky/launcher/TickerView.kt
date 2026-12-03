@@ -121,7 +121,8 @@ class TickerView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (segs.isEmpty() || loopWidth <= 0f) return
-        normal.color = Wa.ink(lightMode)
+        normal.color = android.graphics.Color.WHITE   // 壁紙の上なので白い文字に薄い影
+        normal.setShadowLayer(3f, 0f, 1f, 0x66000000)
         bold.color = orange
         val base = height / 2f - (normal.descent() + normal.ascent()) / 2f
         // 画面を埋めるまでループを繰り返し描く

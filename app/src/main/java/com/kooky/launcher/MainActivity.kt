@@ -606,6 +606,7 @@ class MainActivity : Activity() {
         }
 
         setContentView(rootFrame)
+        makeWidget()   // 時計まわりを iPhone のウィジェットのような板に
         applyTheme()
 
         applyFilter()
@@ -706,6 +707,11 @@ class MainActivity : Activity() {
     private fun arrangeLayout() {
         val land = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        if (!::dock.isInitialized) dock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+        }
+        (dock.parent as? ViewGroup)?.removeView(dock)
         for (v in listOf<View>(topArea, ticker, searchBarRow, rightCol, gridBox)) {
             (v.parent as? ViewGroup)?.removeView(v)
         }
@@ -734,7 +740,12 @@ class MainActivity : Activity() {
             contentLayout.addView(searchBarRow, barLp)
             contentLayout.addView(buildGridBox(), LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(gridRows * cellHeightDp)))
+            (dock.parent as? ViewGroup)?.removeView(dock)
+            contentLayout.addView(dock, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(12), dp(6), dp(12), dp(12))
+            })
         }
+        if (apps.isNotEmpty()) applyFilter()
     }
 
     // 画面の向きが変わったとき（作り直さずに並べ替える）
@@ -788,16 +799,66 @@ class MainActivity : Activity() {
     }
 
     // 画面全体に今のテーマ色を反映
+    // ===== iPhone 風のホーム =====
+    // 壁紙：iOS の標準の壁紙のような、青〜紫のグラデーション（ダークは夜の色）
+    private fun wallpaper(): Drawable = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+        if (isLight) intArrayOf(Color.parseColor("#4F8CF7"), Color.parseColor("#8E72E8"), Color.parseColor("#E796C4"))
+        else intArrayOf(Color.parseColor("#0B1B4A"), Color.parseColor("#2B1350"), Color.parseColor("#06060C")))
+
+    // ウィジェットの板（iOS の半透明のウィジェット。角は22dp）
+    private fun widgetBg(r: Int = 22): Drawable = GradientDrawable().apply {
+        cornerRadius = dp(r).toFloat()
+        setColor(if (isLight) Color.parseColor("#D9FFFFFF") else Color.parseColor("#C71C1C1E"))
+    }
+
+    // 時計・天気・電池・通信量を、1枚のウィジェットにまとめる（最初の1回だけ）
+    private var widgetCard: LinearLayout? = null
+    private fun makeWidget() {
+        if (widgetCard != null) return
+        val kids = (0 until topArea.childCount).map { topArea.getChildAt(it) }
+        topArea.removeAllViews()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+        }
+        for (k in kids) card.addView(k)
+        topArea.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(dp(20), 0, dp(20), 0)
+        })
+        widgetCard = card
+    }
+
+    // ドック：よく使う4つを、画面の下の半透明の板に（アプリ名なし）
+    private lateinit var dock: LinearLayout
+    private val dockApps = mutableListOf<AppEntry>()
+    private fun updateDock() {
+        if (!::dock.isInitialized) return
+        dock.removeAllViews()
+        dock.background = widgetBg(30)
+        dock.visibility = if (dockApps.isEmpty()) View.GONE else View.VISIBLE
+        for (a in dockApps) dock.addView(appCell(a, label = false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
     private fun applyTheme() {
         isLight = computeLight()
-        window.decorView.setBackgroundColor(bgColor)
+        window.decorView.background = wallpaper()
         applySystemBarColors()
-        contentLayout.setBackgroundColor(bgColor)
+        contentLayout.background = wallpaper()
+        widgetCard?.background = widgetBg()
+        mediaBar.background = widgetBg(18)
         clockText.setTextColor(textColor)
         dateText.setTextColor(subText)
-        searchBar.setTextColor(textColor)
+        // 検索：iOS の「検索」の丸いボタン（半透明、白い文字）
+        searchBar.setTextColor(Color.WHITE)
+        searchBar.setHintTextColor(Color.parseColor("#E6FFFFFF"))
+        searchBar.hint = "検索"
+        searchBar.gravity = Gravity.CENTER
         searchIcon.setImageDrawable(circleIcon())
-        searchBarRow.background = searchUnderline()
+        searchBarRow.background = GradientDrawable().apply {
+            cornerRadius = dp(20).toFloat()
+            setColor(if (isLight) Color.parseColor("#40FFFFFF") else Color.parseColor("#33FFFFFF"))
+        }
         weatherView.lightMode = isLight
         statusArc.lightMode = isLight
         dataStat.lightMode = isLight
@@ -1505,7 +1566,7 @@ class MainActivity : Activity() {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; color = textColor; strokeWidth = 1.3f * resources.displayMetrics.density
+            style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 1.6f * resources.displayMetrics.density
         }
         // 文様を選んでいるときは、その文様の印。なしのときはハンバーガーマーク（横線3本）
         if (patternType > 0) {
@@ -2688,8 +2749,12 @@ class MainActivity : Activity() {
     private fun applyFilter() {
         val raw = searchBar.text?.toString()?.trim() ?: ""
         shown.clear()
+        dockApps.clear()
+        val land = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         if (raw.isEmpty()) {
-            shown.addAll(apps)
+            // よく使う4つはドックへ（横向きのときはドックなし）
+            if (!land && apps.size > 4) { dockApps.addAll(apps.take(4)); shown.addAll(apps.drop(4)) }
+            else shown.addAll(apps)
         } else {
             val q = toHiragana(raw.lowercase())
             val extra = readingMap.entries.filter { it.key.contains(q) || q.contains(it.key) }.map { it.value }
@@ -2699,6 +2764,7 @@ class MainActivity : Activity() {
             })
         }
         appAdapter.notifyDataSetChanged()
+        updateDock()
     }
 
     private fun launchApp(pkg: String, from: View? = null) {
@@ -2848,8 +2914,11 @@ class MainActivity : Activity() {
         override fun getItem(position: Int): Any = shown[position]
         override fun getItemId(position: Int): Long = position.toLong()
 
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val app = shown[position]
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View = appCell(shown[position])
+    }
+
+    // アプリ1つ分（アイコン＋白い文字のアプリ名）。グリッドとドックで使う
+    private fun appCell(app: AppEntry, label: Boolean = true): View {
             val cell = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -2883,15 +2952,17 @@ class MainActivity : Activity() {
                 }
             }
             cell.addView(icon)
-            val label = TextView(this@MainActivity).apply {
+            if (!label) return cell
+            val name = TextView(this@MainActivity).apply {
                 text = if (showLabels) displayName(app) else ""
-                setTextColor(textColor); textSize = 12f
+                // iPhone のように、壁紙の上の白い文字に薄い影
+                setTextColor(Color.WHITE); textSize = 12f
+                setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat() / 2f, Color.parseColor("#66000000"))
                 gravity = Gravity.CENTER; maxLines = 1
                 setPadding(0, dp(4), 0, 0)
                 typeface = appTf
             }
-            cell.addView(label)
+            cell.addView(name)
             return cell
-        }
     }
 }
