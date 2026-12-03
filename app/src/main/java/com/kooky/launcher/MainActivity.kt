@@ -1194,7 +1194,7 @@ class MainActivity : Activity() {
                 }
             }
             editMode = true
-            snapshotBase()
+            snapshotBase(recapture = true)
             rebuildKeepingDrag()
         }
     }
@@ -1285,10 +1285,23 @@ class MainActivity : Activity() {
     private val applyPending = Runnable { pendingSpot?.let { applySpot(it) } }
     private var basePos: Map<String, Pos> = emptyMap()
     private var baseDock: List<String> = emptyList()
+    private var origPos: Map<String, Pos> = emptyMap()     // 持ち上げる前の配置（まるごと）
+    private var origDock: List<String> = emptyList()
 
-    private fun snapshotBase() {
-        basePos = pos.filterKeys { it !in dragKeys }
-        baseDock = dock.filter { it !in dragKeys }
+    // recapture=true：今の配置を「持ち上げる前」として覚え直す
+    private fun snapshotBase(recapture: Boolean = false) {
+        if (recapture || origPos.isEmpty()) { origPos = LinkedHashMap(pos); origDock = dock.toList() }
+        basePos = origPos.filterKeys { it !in dragKeys }
+        baseDock = origDock.filter { it !in dragKeys }
+    }
+
+    // ずらしたアイコンを元の場所に戻す（フォルダにしようとしたとき、相手が逃げないように）
+    private fun restoreOrig() {
+        val np = LinkedHashMap(origPos)
+        for (k in dragKeys) if (k !in np && k in pos) np[k] = pos[k]!!
+        if (np == pos && origDock == dock) return
+        pos.clear(); pos.putAll(np); dock.clear(); dock.addAll(origDock)
+        rebuildKeepingDrag()
     }
 
     private fun rootXY(rx: Float, ry: Float): Pair<Float, Float> {
@@ -1320,7 +1333,7 @@ class MainActivity : Activity() {
         dragView = dv
         val (x, y) = rootXY(e.rawX, e.rawY)
         dv.x = x - dragHalfW; dv.y = y - dragHalfH
-        snapshotBase()
+        snapshotBase(recapture = true)
         hideDragged()
         root.dragHandler = { ev -> onDragEvent(ev) }
     }
@@ -1429,6 +1442,7 @@ class MainActivity : Activity() {
     private fun track(key: String, x: Float, y: Float) {
         var spot: String? = null
         var merge: String? = null
+        var occupied = false
         val canMerge = dragKeys.none { isWidget(it) || isFolder(it) }
         if (y > dockTopY() - dp(4) && !isWidget(key)) {
             if (dragKeys.none { isFolder(it) }) spot = "d:" + ((x - dockView.left - dockView.paddingLeft) / cw).toInt().coerceIn(0, 3)
@@ -1443,20 +1457,29 @@ class MainActivity : Activity() {
                     val q = basePos[cover]!!
                     val cx = side + q.c * cw + cw / 2
                     val cy = gridTop() + q.r * ch + iconPad + iconPx / 2f
-                    if (abs(x - cx) < iconPx * 0.32f && abs(y - cy) < iconPx * 0.32f) merge = cover
+                    // アイコンの上（ほぼ全体）に重ねたらフォルダ。ずらすのはふちのあたりだけ
+                    if (abs(x - cx) < iconPx * 0.46f && abs(y - cy) < iconPx * 0.5f) merge = cover
                 }
-                if (merge == null) spot = "h:$p:$row:$col"
+                if (merge == null) { spot = "h:$p:$row:$col"; occupied = cover != null }
             }
         }
         if (merge != mergeKey) {
             mergeKey?.let { k -> findIcon(k)?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(150)?.start() }
             mergeKey = merge; mergeSince = System.currentTimeMillis()
-            merge?.let { k -> findIcon(k)?.animate()?.scaleX(1.18f)?.scaleY(1.18f)?.setDuration(180)?.start() }
+            if (merge != null) {
+                // 相手がずれていたら元に戻してから、ふくらませる
+                main.removeCallbacks(applyPending); pendingSpot = null
+                restoreOrig()
+                val k = merge
+                root.post { findIcon(k)?.animate()?.scaleX(1.18f)?.scaleY(1.18f)?.setDuration(180)?.start() }
+            }
         }
+        if (merge != null) return
         if (spot != pendingSpot) {
             pendingSpot = spot
             main.removeCallbacks(applyPending)
-            if (spot != null) main.postDelayed(applyPending, 140)
+            // 空いている場所はすぐ、アイコンのある場所は少し待ってからずらす
+            if (spot != null) main.postDelayed(applyPending, if (occupied) 450L else 140L)
         }
     }
 
