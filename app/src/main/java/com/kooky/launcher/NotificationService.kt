@@ -20,6 +20,8 @@ class NotificationService : NotificationListenerService() {
     companion object {
         // 今通知が出ているアプリのパッケージ名の集合（丸ごと差し替えるので、読む側で壊れない）
         @Volatile var activePackages: Set<String> = emptySet()
+        // アプリごとの通知の件数（iPhone の赤い数字のバッジ用）
+        @Volatile var counts: Map<String, Int> = emptyMap()
         // 掲示板用：アプリごとの最新1件（新しい順）
         @Volatile var items: List<Item> = emptyList()
         // 掲示板に流さないシステム系のパッケージ
@@ -116,6 +118,8 @@ class NotificationService : NotificationListenerService() {
         try {
             val list = activeNotifications ?: emptyArray()
             activePackages = list.mapNotNull { it.packageName }.toSet()
+            counts = list.filter { !it.isOngoing && (it.notification?.flags ?: 0) and Notification.FLAG_GROUP_SUMMARY == 0 }
+                .groupingBy { it.packageName }.eachCount()
 
             val latest = HashMap<String, Item>()
             for (sbn in list) {

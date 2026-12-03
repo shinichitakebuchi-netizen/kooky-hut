@@ -1,19 +1,14 @@
 # Hut
 
-Apple 風デザインのホームアプリ（Galaxy / Android 8+）。和風の「庵」と同じ機能を、iOS の見た目で。
+iPhone のホーム画面そっくりの Android ランチャー（庵の Apple 版）。
 
-- 時計・天気・電池の輪・通信量／容量・流れる通知・再生バー
-- アプリは利用回数順。長押しで名前・お気に入り色・利用回数
-- 設定は iPhone の「設定」アプリ風（外観：ダーク／ライト／自動、アクセントカラー10色）
-- 通知エフェクト：画面のふちが虹色に光る
-- 開く／戻るアニメーション、YouTube を時計の場所に固定で流す（共有 →「Hutで流す」）
+- 4列×6段のホームをページでめくる／ドック（4つ）／検索ボタン（めくった直後はページの点）
+- 左端に「今日」（時計・カレンダー・バッテリーのウィジェット）、右端に「App ライブラリ」（カテゴリ別フォルダ）
+- 下スワイプで検索（App と Web）
+- アイコン長押しでメニュー（ホーム画面を編集／Appの情報／ホーム画面から取り除く／Appを削除）
+- 編集モード：アイコンが揺れて、ドラッグで並べ替え・ドックへ・端で止めて隣のページへ
+- 通知の数のバッジ（通知へのアクセスを許可したとき）
+- Liquid Glass 風のすりガラス（クリア／標準／色付き）、ライト／ダーク／自動、壁紙4種＋写真
+- フォント：Inter（SIL OFL 1.1）
 
-## インストール
-1. Galaxy で https://github.com/shinichitakebuchi-netizen/kooky-hut/releases/latest を開いて `app-debug.apk` をダウンロード → インストール
-2. 設定 → アプリ → 標準のアプリ → ホームアプリ → Hut
-3. 更新：設定 →「ソフトウェア・アップデート」
-
-庵（com.kooky.launcher）とは別のアプリ（com.kooky.hut）なので、両方入れておけます。
-
-## フォント
-Inter（SIL Open Font License 1.1）— `app/src/main/assets/licenses/Inter-OFL.txt`
+ダウンロード：https://github.com/shinichitakebuchi-netizen/kooky-hut/releases/latest

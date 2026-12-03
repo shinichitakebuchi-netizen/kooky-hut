@@ -3,27 +3,35 @@
     <!-- ダイアログ（ダーク）：墨の地・鳥の子・甕覗・紅緋 -->
     <style name="WaDialog" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:windowBackground">@drawable/wa_dialog_bg</item>
-        <item name="android:colorBackground">#313131</item>
-        <item name="android:textColorPrimary">#E2BE9F</item>
+        <item name="android:colorBackground">#1C1C1E</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
         <item name="android:textColorSecondary">#C6C2B6</item>
-        <item name="android:textColor">#E2BE9F</item>
-        <item name="android:colorAccent">#F35336</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:colorAccent">#007AFF</item>
         <item name="android:colorControlNormal">#656255</item>
-        <item name="android:colorControlActivated">#F35336</item>
+        <item name="android:colorControlActivated">#007AFF</item>
         <item name="android:backgroundDimAmount">0.5</item>
         <item name="android:windowElevation">0dp</item>
     </style>
     <!-- ダイアログ（ライト）：白練の地に藍の文字 -->
     <style name="WaDialog.Light" parent="@android:style/Theme.Material.Light.Dialog.Alert">
         <item name="android:windowBackground">@drawable/wa_dialog_bg_light</item>
-        <item name="android:colorBackground">#F3F3F2</item>
-        <item name="android:textColorPrimary">#264348</item>
+        <item name="android:colorBackground">#FFFFFF</item>
+        <item name="android:textColorPrimary">#000000</item>
         <item name="android:textColorSecondary">#656255</item>
-        <item name="android:textColor">#264348</item>
-        <item name="android:colorAccent">#F35336</item>
+        <item name="android:textColor">#000000</item>
+        <item name="android:colorAccent">#007AFF</item>
         <item name="android:colorControlNormal">#656255</item>
-        <item name="android:colorControlActivated">#F35336</item>
+        <item name="android:colorControlActivated">#007AFF</item>
         <item name="android:backgroundDimAmount">0.4</item>
         <item name="android:windowElevation">0dp</item>
+    </style>
+    <!-- Hut 本体：ステータスバー・ナビバーは透明（壁紙を下まで見せる） -->
+    <style name="HutTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowShowWallpaper">false</item>
     </style>
 </resources>

@@ -28,14 +28,36 @@ object Glass {
     val LEVEL_NAMES = listOf("クリア", "標準", "色付き")
 
     // 壁紙：グラデーションの上に、やわらかい色の丸をいくつか（ガラス越しのにじみが分かるように）
-    fun makeWallpaper(w: Int, h: Int, isLight: Boolean) {
+    val PRESET_NAMES = listOf("ブルー", "パープル", "サンセット", "グラファイト")
+
+    // 写真を壁紙にしたとき：画面の大きさに合わせて切り抜いて使う
+    fun useBitmap(src: Bitmap, w: Int, h: Int, isLight: Boolean) {
+        light = isLight
+        val sc = maxOf(w.toFloat() / src.width, h.toFloat() / src.height)
+        val sw = (src.width * sc).toInt(); val sh = (src.height * sc).toInt()
+        val scaled = Bitmap.createScaledBitmap(src, maxOf(1, sw), maxOf(1, sh), true)
+        val b = Bitmap.createBitmap(scaled, maxOf(0, (sw - w) / 2), maxOf(0, (sh - h) / 2), minOf(w, sw), minOf(h, sh))
+        wall = b
+        val small = Bitmap.createScaledBitmap(b, maxOf(1, b.width / 16), maxOf(1, b.height / 16), true)
+        blur = Bitmap.createScaledBitmap(small, maxOf(1, b.width / 5), maxOf(1, b.height / 5), true)
+    }
+
+    fun makeWallpaper(w: Int, h: Int, isLight: Boolean, preset: Int = 0) {
         if (w <= 0 || h <= 0) return
         light = isLight
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val base = if (isLight) intArrayOf(Color.parseColor("#3F7BF2"), Color.parseColor("#8A6CE6"), Color.parseColor("#F08BBE"))
-            else intArrayOf(Color.parseColor("#081536"), Color.parseColor("#24104A"), Color.parseColor("#05050A"))
+        val base = when (preset) {
+            1 -> if (isLight) intArrayOf(Color.parseColor("#7A5CF0"), Color.parseColor("#B45CE0"), Color.parseColor("#F0A0D0"))
+                 else intArrayOf(Color.parseColor("#1A0B3D"), Color.parseColor("#3A1060"), Color.parseColor("#0A0512"))
+            2 -> if (isLight) intArrayOf(Color.parseColor("#FF8A5C"), Color.parseColor("#F35C8A"), Color.parseColor("#7A5CF0"))
+                 else intArrayOf(Color.parseColor("#3D1408"), Color.parseColor("#4A0E2E"), Color.parseColor("#120A24"))
+            3 -> if (isLight) intArrayOf(Color.parseColor("#8E8E93"), Color.parseColor("#C7C7CC"), Color.parseColor("#636366"))
+                 else intArrayOf(Color.parseColor("#2C2C2E"), Color.parseColor("#1C1C1E"), Color.parseColor("#000000"))
+            else -> if (isLight) intArrayOf(Color.parseColor("#3F7BF2"), Color.parseColor("#8A6CE6"), Color.parseColor("#F08BBE"))
+                 else intArrayOf(Color.parseColor("#081536"), Color.parseColor("#24104A"), Color.parseColor("#05050A"))
+        }
         p.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), base, null, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
         // やわらかい色の丸（光の玉）
