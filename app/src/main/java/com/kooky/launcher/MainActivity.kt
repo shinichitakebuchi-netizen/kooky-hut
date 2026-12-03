@@ -607,6 +607,13 @@ class MainActivity : Activity() {
 
         setContentView(rootFrame)
         makeWidget()   // 時計まわりを iPhone のウィジェットのような板に
+        // 画面の大きさが決まったら（回転したら）、壁紙とガラスを作り直す
+        rootFrame.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width != glassW || v.height != glassH) {
+                glassW = v.width; glassH = v.height
+                v.post { applyGlass() }
+            }
+        }
         applyTheme()
 
         applyFilter()
@@ -835,18 +842,29 @@ class MainActivity : Activity() {
     private fun updateDock() {
         if (!::dock.isInitialized) return
         dock.removeAllViews()
-        dock.background = widgetBg(30)
+        dock.background = Glass.Panel(dock, rootFrame, dp(34).toFloat())
         dock.visibility = if (dockApps.isEmpty()) View.GONE else View.VISIBLE
         for (a in dockApps) dock.addView(appCell(a, label = false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     }
 
+    // Liquid Glass：壁紙を作り直して、ガラスの板を貼り直す
+    private fun applyGlass() {
+        Glass.level = prefs.getInt("glass_level", 1).coerceIn(0, 2)
+        if (rootFrame.width > 0) Glass.makeWallpaper(rootFrame.width, rootFrame.height, isLight)
+        val wall = Glass.wall
+        val bg: Drawable = if (wall != null) BitmapDrawable(resources, wall) else wallpaper()
+        window.decorView.background = bg
+        contentLayout.background = if (wall != null) BitmapDrawable(resources, wall) else wallpaper()
+        widgetCard?.let { it.background = Glass.Panel(it, rootFrame, dp(28).toFloat()) }
+        mediaBar.background = Glass.Panel(mediaBar, rootFrame, dp(22).toFloat())
+        searchBarRow.background = Glass.Panel(searchBarRow, rootFrame, dp(24).toFloat())
+        if (::dock.isInitialized) dock.background = Glass.Panel(dock, rootFrame, dp(34).toFloat())
+    }
+    private var glassW = 0; private var glassH = 0
+
     private fun applyTheme() {
         isLight = computeLight()
-        window.decorView.background = wallpaper()
         applySystemBarColors()
-        contentLayout.background = wallpaper()
-        widgetCard?.background = widgetBg()
-        mediaBar.background = widgetBg(18)
         clockText.setTextColor(textColor)
         dateText.setTextColor(subText)
         // 検索：iOS の「検索」の丸いボタン（半透明、白い文字）
@@ -855,10 +873,7 @@ class MainActivity : Activity() {
         searchBar.hint = "検索"
         searchBar.gravity = Gravity.CENTER
         searchIcon.setImageDrawable(circleIcon())
-        searchBarRow.background = GradientDrawable().apply {
-            cornerRadius = dp(20).toFloat()
-            setColor(if (isLight) Color.parseColor("#40FFFFFF") else Color.parseColor("#33FFFFFF"))
-        }
+        applyGlass()
         weatherView.lightMode = isLight
         statusArc.lightMode = isLight
         dataStat.lightMode = isLight
@@ -1978,7 +1993,14 @@ class MainActivity : Activity() {
         note("自動は、日の出から日の入りまでライト、それ以外はダークになります。" +
             "今日は ${rise / 60}:${"%02d".format(rise % 60)} 〜 ${set / 60}:${"%02d".format(set % 60)}。")
 
-        // 差し色：見出し・ゲージ・電池の輪などの強調の色。18色（6色×3行）から選ぶ
+        // ガラス（iOS 27 の透明度）：クリア／標準／色付き
+        section("ガラス")
+        choices(Glass.LEVEL_NAMES, prefs.getInt("glass_level", 1)) {
+            prefs.edit().putInt("glass_level", it).apply(); applyGlass(); renderSettings()
+        }
+        note("ウィジェット・検索・ドックなどのガラスの板の透け具合です。")
+
+        // アクセントカラー
         label("アクセントカラー")
         for (r in 0 until (Wa.PICK.size + 4) / 5) {
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -2861,13 +2883,25 @@ class MainActivity : Activity() {
         val radius = dp(cornerR).toFloat()
         // Apple 風：枠線なしの角丸タイル。お気に入りはその色で塗って、文字は白
         val fav = favColorOf(app.packageName)
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fav ?: Wa.card(isLight) }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fav ?: Color.argb(if (isLight) 80 else 50, 255, 255, 255) }
         canvas.drawRoundRect(inset, inset, size - inset, size - inset, radius, radius, fill)
+        // ガラスのツヤと、ふちの明るい線
+        val gloss = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(0f, 0f, 0f, size * 0.6f,
+                Color.argb(90, 255, 255, 255), Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP)
+        }
+        canvas.drawRoundRect(inset, inset, size - inset, size - inset, radius, radius, gloss)
+        val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = dp(1).toFloat()
+            shader = android.graphics.LinearGradient(0f, 0f, size * 0.4f, size.toFloat(),
+                Color.argb(190, 255, 255, 255), Color.argb(30, 255, 255, 255), android.graphics.Shader.TileMode.CLAMP)
+        }
+        canvas.drawRoundRect(inset + dp(1) / 2f, inset + dp(1) / 2f, size - inset - dp(1) / 2f, size - inset - dp(1) / 2f, radius, radius, rim)
         if (showInitial) {
             val ch = firstChar(displayName(app))
             if (ch.isNotEmpty()) {
                 val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (fav != null) Color.WHITE else textColor; textSize = size * 0.42f
+                    color = Color.WHITE; textSize = size * 0.42f
                     textAlign = Paint.Align.CENTER; typeface = appTf
                 }
                 val cy = size / 2f - (tp.descent() + tp.ascent()) / 2f

@@ -1,0 +1,119 @@
+package com.kooky.launcher
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.view.View
+
+// ===== Liquid Glass 風（iOS 26〜27 のガラスの板） =====
+// 壁紙を自前で描いているので、その壁紙をぼかしたものを「板の後ろに透けて見えるもの」として使う
+//  1. 板の位置に合わせて、ぼかした壁紙を切り出して描く（後ろが透けてにじむ）
+//  2. 白（ダークは黒）をうすく重ねる。濃さは設定の「ガラス」：クリア／標準／色付き
+//  3. 上側にツヤ（明るい光）、ふちに明るい線、外側にうすい暗い線（iOS 27 の、ふちが少し暗いガラス）
+object Glass {
+    var wall: Bitmap? = null       // 壁紙
+    var blur: Bitmap? = null       // ぼかした壁紙
+    var level = 1                  // 0=クリア 1=標準 2=色付き
+    var light = true
+
+    val LEVEL_NAMES = listOf("クリア", "標準", "色付き")
+
+    // 壁紙：グラデーションの上に、やわらかい色の丸をいくつか（ガラス越しのにじみが分かるように）
+    fun makeWallpaper(w: Int, h: Int, isLight: Boolean) {
+        if (w <= 0 || h <= 0) return
+        light = isLight
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val base = if (isLight) intArrayOf(Color.parseColor("#3F7BF2"), Color.parseColor("#8A6CE6"), Color.parseColor("#F08BBE"))
+            else intArrayOf(Color.parseColor("#081536"), Color.parseColor("#24104A"), Color.parseColor("#05050A"))
+        p.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), base, null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+        // やわらかい色の丸（光の玉）
+        val blobs = if (isLight) listOf(
+            Triple(0.15f to 0.18f, 0.55f, "#CC5AC8FA"), Triple(0.85f to 0.30f, 0.50f, "#CCFF9F0A"),
+            Triple(0.30f to 0.70f, 0.60f, "#B3BF5AF2"), Triple(0.90f to 0.88f, 0.55f, "#B3FF375F"))
+        else listOf(
+            Triple(0.15f to 0.18f, 0.55f, "#992B5CFF"), Triple(0.85f to 0.32f, 0.50f, "#80BF5AF2"),
+            Triple(0.25f to 0.75f, 0.60f, "#6630B0C7"), Triple(0.90f to 0.90f, 0.55f, "#66FF375F"))
+        for ((pos, r, col) in blobs) {
+            val cx = w * pos.first; val cy = h * pos.second; val rr = w * r
+            val cc = Color.parseColor(col)
+            p.shader = RadialGradient(cx, cy, rr, intArrayOf(cc, cc and 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+            c.drawCircle(cx, cy, rr, p)
+        }
+        wall = b
+        // ぼかし：小さく縮めてから、なめらかに引き伸ばす（2回）
+        val small = Bitmap.createScaledBitmap(b, maxOf(1, w / 14), maxOf(1, h / 14), true)
+        val mid = Bitmap.createScaledBitmap(small, maxOf(1, w / 5), maxOf(1, h / 5), true)
+        blur = mid
+    }
+
+    // ガラスの板
+    class Panel(private val host: View, private val root: View, private val radiusPx: Float) : Drawable() {
+        private val d = host.resources.displayMetrics.density
+        private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val path = Path()
+        private val r = RectF()
+
+        init {
+            host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> invalidateSelf() }
+        }
+
+        override fun draw(c: Canvas) {
+            val bw = bounds.width().toFloat(); val bh = bounds.height().toFloat()
+            if (bw <= 0f || bh <= 0f) return
+            val rad = minOf(radiusPx, bh / 2f)
+            r.set(0f, 0f, bw, bh)
+            path.reset(); path.addRoundRect(r, rad, rad, Path.Direction.CW)
+            c.save(); c.clipPath(path)
+            // 1. ぼかした壁紙（板の位置に合わせて）
+            val bl = blur
+            if (bl != null && root.width > 0) {
+                val a = IntArray(2); host.getLocationInWindow(a)
+                val b = IntArray(2); root.getLocationInWindow(b)
+                val ox = (a[0] - b[0]).toFloat(); val oy = (a[1] - b[1]).toFloat()
+                c.drawBitmap(bl, null, RectF(-ox, -oy, -ox + root.width, -oy + root.height), bmpPaint)
+            }
+            // 2. うすい色を重ねる（クリア／標準／色付き）
+            val tint = when (level) { 0 -> 0.06f; 2 -> 0.55f; else -> 0.22f }
+            fill.shader = null
+            fill.color = if (light) Color.WHITE else Color.BLACK
+            fill.alpha = (tint * 255).toInt()
+            c.drawRect(r, fill)
+            // 3. 上側のツヤ
+            fill.shader = LinearGradient(0f, 0f, 0f, bh * 0.55f,
+                Color.argb(if (light) 90 else 55, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            fill.alpha = 255
+            c.drawRect(r, fill)
+            fill.shader = null
+            c.restore()
+            // 4. ふち：内側に明るい線（上ほど明るい）、外側にうすい暗い線
+            val half = d * 0.6f
+            stroke.strokeWidth = d * 1.1f
+            stroke.shader = LinearGradient(0f, 0f, bw * 0.4f, bh,
+                Color.argb(200, 255, 255, 255), Color.argb(40, 255, 255, 255), Shader.TileMode.CLAMP)
+            c.drawRoundRect(half, half, bw - half, bh - half, rad - half, rad - half, stroke)
+            stroke.shader = null
+            stroke.strokeWidth = d * 0.6f
+            stroke.color = Color.argb(if (light) 45 else 90, 0, 0, 0)
+            c.drawRoundRect(0f, 0f, bw, bh, rad, rad, stroke)
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+}
