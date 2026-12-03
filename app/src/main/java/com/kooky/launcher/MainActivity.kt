@@ -269,11 +269,13 @@ class MainActivity : Activity() {
     }
 
     private fun defaultDock(): List<String> {
-        fun keyFor(i: Intent): String? = try {
-            val ri = packageManager.resolveActivity(i, 0) ?: return null
-            val pkg = ri.activityInfo?.packageName ?: return null
-            apps.keys.firstOrNull { apps[it]!!.pkg == pkg }
-        } catch (e: Exception) { null }
+        fun keyFor(i: Intent): String? {
+            return try {
+                val ri = packageManager.resolveActivity(i, 0) ?: return null
+                val pkg = ri.activityInfo?.packageName ?: return null
+                apps.keys.firstOrNull { apps[it]!!.pkg == pkg }
+            } catch (e: Exception) { null }
+        }
         return listOfNotNull(
             keyFor(Intent(Intent.ACTION_DIAL)),
             keyFor(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)),
