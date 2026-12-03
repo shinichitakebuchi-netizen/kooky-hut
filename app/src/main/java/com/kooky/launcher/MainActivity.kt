@@ -678,7 +678,9 @@ class MainActivity : Activity() {
             cell.addView(minusBadge { askRemove(key) }, FrameLayout.LayoutParams(dp(24), dp(24)).apply {
                 leftMargin = ((cw - ivSize) / 2 + iconPad - dp(9)).toInt(); topMargin = topOff + iconPad - dp(9)
             })
-            cell.setOnTouchListener(editTouch(key, iv))
+            // アイコン本体が指を受け取るので、アイコンとマスの両方に同じ動きをつける
+            val t = editTouch(key, iv)
+            iv.setOnTouchListener(t); cell.setOnTouchListener(t)
         } else {
             iv.setOnTouchListener(iconTouch(key, iv, null))
         }
