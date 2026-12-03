@@ -842,13 +842,15 @@ class MainActivity : Activity() {
     private fun updateDock() {
         if (!::dock.isInitialized) return
         dock.removeAllViews()
-        dock.background = Glass.Panel(dock, rootFrame, dp(34).toFloat())
+        // 起動の途中（rootFrame がまだ無いとき）はガラスを貼らない。applyGlass() で貼る
+        if (::rootFrame.isInitialized) dock.background = Glass.Panel(dock, rootFrame, dp(34).toFloat())
         dock.visibility = if (dockApps.isEmpty()) View.GONE else View.VISIBLE
         for (a in dockApps) dock.addView(appCell(a, label = false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     }
 
     // Liquid Glass：壁紙を作り直して、ガラスの板を貼り直す
     private fun applyGlass() {
+        if (!::rootFrame.isInitialized) return
         Glass.level = prefs.getInt("glass_level", 1).coerceIn(0, 2)
         if (rootFrame.width > 0) Glass.makeWallpaper(rootFrame.width, rootFrame.height, isLight)
         val wall = Glass.wall
