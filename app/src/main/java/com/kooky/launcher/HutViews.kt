@@ -71,9 +71,8 @@ class IconView(context: Context, val iconPx: Int) : View(context) {
             c.save(); c.clipPath(shape)
             val bl = Glass.blur; val root = glassRoot
             if (bl != null && root != null && root.width > 0) {
-                val a = IntArray(2); getLocationInWindow(a)
-                val b = IntArray(2); root.getLocationInWindow(b)
-                val ox = (a[0] - b[0] + pad).toFloat(); val oy = (a[1] - b[1] + pad).toFloat()
+                val o = Glass.offsetOf(this, root)
+                val ox = o[0] + pad; val oy = o[1] + pad
                 c.drawBitmap(bl, null, RectF(-ox, -oy, -ox + root.width, -oy + root.height), p)
             }
             c.drawColor(if (lightGlass) Color.argb(95, 255, 255, 255) else Color.argb(70, 255, 255, 255))

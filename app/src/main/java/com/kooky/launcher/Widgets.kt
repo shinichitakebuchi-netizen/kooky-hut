@@ -65,7 +65,7 @@ abstract class WidgetView(context: Context) : View(context) {
 }
 
 // ---------- カレンダー（小）：赤い曜日、大きな日付、今日の予定 ----------
-class CalendarWidget(context: Context) : WidgetView(context) {
+class CalendarWidget(context: Context, private val medium: Boolean = false) : WidgetView(context) {
     data class Ev(val title: String, val time: String, val color: Int)
     var events: List<Ev>? = null     // null=予定を読めない（許可なし）
         set(v) { field = v; invalidate() }
@@ -77,6 +77,26 @@ class CalendarWidget(context: Context) : WidgetView(context) {
         val red = if (onDark) Color.parseColor("#FF453A") else Color.parseColor("#FF3B30")
         text(c, wd, p, p + 12f * d, 12.5f, red, bold = true)
         val ev = events.orEmpty()
+        if (medium) {
+            // 左に曜日と日付、右に予定
+            text(c, cal.get(Calendar.DAY_OF_MONTH).toString(), p - 1.5f * d, p + 12f * d + 46f * d, 46f, ink)
+            val x = width * 0.42f
+            if (ev.isEmpty()) {
+                text(c, "今日の予定は", x, height / 2f - 2f * d, 13f, sub, bold = true)
+                text(c, "ありません", x, height / 2f + 16f * d, 13f, sub, bold = true)
+            } else {
+                var y = p
+                for (e in ev.take(3)) {
+                    if (y + 32f * d > height - p / 2) break
+                    pp.color = e.color
+                    c.drawRoundRect(x, y, x + 3.5f * d, y + 32f * d, 2f * d, 2f * d, pp)
+                    text(c, e.title, x + 9f * d, y + 13f * d, 12.5f, ink, bold = true, maxW = width - x - p - 9f * d)
+                    text(c, e.time, x + 9f * d, y + 28f * d, 11.5f, sub, maxW = width - x - p - 9f * d)
+                    y += 40f * d
+                }
+            }
+            return
+        }
         if (ev.isEmpty()) {
             text(c, cal.get(Calendar.DAY_OF_MONTH).toString(), p - 1.5f * d, p + 12f * d + 46f * d, 46f, ink)
             text(c, "今日の予定は", p, height - p - 17f * d, 12f, sub, bold = true)
@@ -97,15 +117,21 @@ class CalendarWidget(context: Context) : WidgetView(context) {
 }
 
 // ---------- バッテリー（小）：緑の輪の中にスマホ、下に % ----------
-class BatteryWidget(context: Context) : WidgetView(context) {
+class BatteryWidget(context: Context, private val medium: Boolean = false) : WidgetView(context) {
     var level = 100
         set(v) { field = v; invalidate() }
     var charging = false
         set(v) { field = v; invalidate() }
 
     override fun onDraw(c: Canvas) {
-        val cx = width / 2f; val cy = height * 0.42f
-        val r = width * 0.27f
+        val side = minOf(width, height).toFloat()
+        val cx = if (medium) side / 2f else width / 2f; val cy = height * 0.42f
+        val r = side * 0.27f
+        if (medium) {
+            text(c, "このスマホ", side, height * 0.42f - 6f * d, 15f, ink, bold = true)
+            text(c, if (charging) "充電中" else "バッテリー", side, height * 0.42f + 14f * d, 13f, sub, bold = true)
+            text(c, "$level%", width - pad, height * 0.42f + 8f * d, 30f, ink, bold = true, align = Paint.Align.RIGHT)
+        }
         pp.style = Paint.Style.STROKE; pp.strokeWidth = width * 0.055f; pp.strokeCap = Paint.Cap.ROUND
         pp.color = if (onDark) Color.parseColor("#33FFFFFF") else Color.parseColor("#1F000000")
         c.drawCircle(cx, cy, r, pp)
@@ -123,7 +149,16 @@ class BatteryWidget(context: Context) : WidgetView(context) {
             path.lineTo(cx - r * 0.08f, cy + r * 0.32f); path.lineTo(cx + r * 0.14f, cy - r * 0.04f); path.lineTo(cx, cy - r * 0.04f); path.close()
             c.drawPath(path, pp)
         }
-        text(c, "$level%", cx, height - pad - 2f * d, 22f, ink, bold = true, align = Paint.Align.CENTER)
+        if (!medium) text(c, "$level%", cx, height - pad - 2f * d, 22f, ink, bold = true, align = Paint.Align.CENTER)
+        else {
+            // 下に細いバー
+            val by = height - pad - 6f * d
+            pp.style = Paint.Style.FILL
+            pp.color = if (onDark) Color.parseColor("#33FFFFFF") else Color.parseColor("#1F000000")
+            c.drawRoundRect(pad, by, width - pad, by + 6f * d, 3f * d, 3f * d, pp)
+            pp.color = if (level <= 20 && !charging) Color.parseColor("#FF3B30") else Color.parseColor("#34C759")
+            c.drawRoundRect(pad, by, pad + (width - pad * 2) * level / 100f, by + 6f * d, 3f * d, 3f * d, pp)
+        }
     }
 }
 
@@ -168,6 +203,53 @@ class ClockWidget(context: Context) : WidgetView(context) {
         hand(Math.PI * 2 * s / 60, r * 0.86f, r * 0.16f, r * 0.022f, orange)
         pp.color = orange; c.drawCircle(cx, cy, r * 0.04f, pp)
         if (isAttachedToWindow) postInvalidateDelayed(1000L - System.currentTimeMillis() % 1000)
+    }
+}
+
+// ---------- 世界時計（中）：4つの都市。昼は白い文字盤、夜は黒 ----------
+class WorldClockWidget(context: Context) : WidgetView(context) {
+    private val cities = listOf("東京" to "Asia/Tokyo", "ニューヨーク" to "America/New_York", "ロンドン" to "Europe/London", "シドニー" to "Australia/Sydney")
+    override fun onDraw(c: Canvas) {
+        val n = cities.size
+        val cw = width / n.toFloat()
+        val r = minOf(cw * 0.36f, height * 0.26f)
+        val cy = pad + r
+        val here = java.util.TimeZone.getDefault()
+        val nowMs = System.currentTimeMillis()
+        val today = Calendar.getInstance()
+        cities.forEachIndexed { i, (name, tzId) ->
+            val tz = java.util.TimeZone.getTimeZone(tzId)
+            val cal = Calendar.getInstance(tz)
+            val cx = cw * i + cw / 2
+            val h = cal.get(Calendar.HOUR_OF_DAY)
+            val day = h in 6..17
+            pp.style = Paint.Style.FILL
+            pp.color = if (day) Color.WHITE else Color.parseColor("#1C1C1E")
+            c.drawCircle(cx, cy, r, pp)
+            if (day && !onDark) { pp.style = Paint.Style.STROKE; pp.strokeWidth = 0.8f * d; pp.color = Color.parseColor("#22000000"); c.drawCircle(cx, cy, r, pp); pp.style = Paint.Style.FILL }
+            val faceInk = if (day) Color.BLACK else Color.WHITE
+            pp.strokeCap = Paint.Cap.ROUND
+            for (k in 0 until 12) {
+                val a = Math.PI * 2 * k / 12
+                pp.color = faceInk; pp.strokeWidth = 1f * d
+                c.drawLine(cx + (r * 0.84f * sin(a)).toFloat(), cy - (r * 0.84f * cos(a)).toFloat(), cx + (r * 0.94f * sin(a)).toFloat(), cy - (r * 0.94f * cos(a)).toFloat(), pp)
+            }
+            val hh = (h % 12) + cal.get(Calendar.MINUTE) / 60f
+            val mm = cal.get(Calendar.MINUTE).toFloat()
+            fun hand(ang: Double, len: Float, wid: Float, col: Int) {
+                pp.color = col; pp.strokeWidth = wid
+                c.drawLine(cx, cy, cx + (len * sin(ang)).toFloat(), cy - (len * cos(ang)).toFloat(), pp)
+            }
+            hand(Math.PI * 2 * hh / 12, r * 0.5f, r * 0.11f, faceInk)
+            hand(Math.PI * 2 * mm / 60, r * 0.78f, r * 0.08f, faceInk)
+            pp.color = Color.parseColor("#FF9500"); c.drawCircle(cx, cy, r * 0.07f, pp)
+            text(c, name, cx, cy + r + 18f * d, 11.5f, ink, bold = true, align = Paint.Align.CENTER, maxW = cw - 4f * d)
+            val diffH = (tz.getOffset(nowMs) - here.getOffset(nowMs)) / 3_600_000
+            val dayDiff = cal.get(Calendar.DAY_OF_YEAR) - today.get(Calendar.DAY_OF_YEAR)
+            val dayWord = when { dayDiff == 0 -> "今日"; dayDiff == 1 || dayDiff < -300 -> "明日"; else -> "昨日" }
+            text(c, if (diffH == 0) dayWord else "$dayWord ${if (diffH > 0) "+" else ""}${diffH}時間", cx, cy + r + 33f * d, 10.5f, sub, align = Paint.Align.CENTER, maxW = cw - 2f * d)
+        }
+        if (isAttachedToWindow) postInvalidateDelayed(30_000)
     }
 }
 

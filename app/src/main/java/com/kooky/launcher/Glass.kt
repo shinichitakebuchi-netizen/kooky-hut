@@ -44,6 +44,13 @@ object Glass {
     fun makeWallpaper(w: Int, h: Int, isLight: Boolean, preset: Int = 0) {
         if (w <= 0 || h <= 0) return
         light = isLight
+        val b = renderPreset(w, h, isLight, preset)
+        wall = b
+        blur = makeBlur(b)
+    }
+
+    // 壁紙の絵だけを作る（設定画面の見本にも使う）
+    fun renderPreset(w: Int, h: Int, isLight: Boolean, preset: Int): Bitmap {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -72,8 +79,7 @@ object Glass {
             p.shader = RadialGradient(cx, cy, rr, intArrayOf(cc, cc and 0x00FFFFFF), null, Shader.TileMode.CLAMP)
             c.drawCircle(cx, cy, rr, p)
         }
-        wall = b
-        blur = makeBlur(b)
+        return b
     }
 
     // ちゃんとしたぼかし：半分ずつ縮めて（色が平均される）1/8 にしてから、ならし（ボックスぼかし）を3回
@@ -118,6 +124,19 @@ object Glass {
         }
     }
 
+    // root の中での、その View の置かれている位置（拡大・移動のアニメーションは含めない）
+    fun offsetOf(v: View, root: View): FloatArray {
+        var x = 0f; var y = 0f
+        var cur: View? = v
+        while (cur != null && cur !== root) {
+            x += cur.left; y += cur.top
+            val p = cur.parent as? View ?: break
+            x -= p.scrollX; y -= p.scrollY
+            cur = p
+        }
+        return floatArrayOf(x, y)
+    }
+
     // ガラスの板
     class Panel(private val host: View, private val root: View, private val radiusPx: Float, private val levelOverride: Int = -1) : Drawable() {
         private val d = host.resources.displayMetrics.density
@@ -141,9 +160,8 @@ object Glass {
             // 1. ぼかした壁紙（板の位置に合わせて）
             val bl = blur
             if (bl != null && root.width > 0) {
-                val a = IntArray(2); host.getLocationInWindow(a)
-                val b = IntArray(2); root.getLocationInWindow(b)
-                val ox = (a[0] - b[0]).toFloat(); val oy = (a[1] - b[1]).toFloat()
+                val o = offsetOf(host, root)
+                val ox = o[0]; val oy = o[1]
                 c.drawBitmap(bl, null, RectF(-ox, -oy, -ox + root.width, -oy + root.height), bmpPaint)
             }
             // 2. うすい色を重ねる（クリア／標準／色付き）

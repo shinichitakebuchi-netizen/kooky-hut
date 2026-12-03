@@ -7,7 +7,6 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.ActivityOptions
-import android.app.Dialog
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.ContentUris
@@ -41,7 +40,6 @@ import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import android.provider.CalendarContract
-import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -60,6 +58,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -73,12 +72,15 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 // ===== Hut：iPhone のホーム画面のようなランチャー =====
+// ホームの並び（order）には アプリ・フォルダ（f:）・ショートカット（s:）・ウィジェット（w:種類:大きさ:番号）が入る。
+// ページは、4列×6段のマスに先頭から詰めて作る（ウィジェットは 2×2 か 4×2）
 class MainActivity : Activity() {
 
     // ---------- データ ----------
     data class App(val key: String, val label: String, val pkg: String, val comp: ComponentName?,
                    val icon: Bitmap, val category: Int, val installed: Long, val shortcutId: String? = null)
     class Folder(var name: String, val items: MutableList<String>)
+    data class Place(val key: String, val row: Int, val col: Int, val w: Int, val h: Int)
     private class MItem(val label: String, val glyph: String? = null, val red: Boolean = false,
                         val bmp: Bitmap? = null, val act: () -> Unit)
 
@@ -89,10 +91,11 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
 
     private val apps = LinkedHashMap<String, App>()
-    private val order = mutableListOf<String>()   // ホームの並び（アプリ・フォルダ・ショートカット）
+    private val order = mutableListOf<String>()
     private val dock = mutableListOf<String>()
     private val hidden = mutableSetOf<String>()
-    private val folders = LinkedHashMap<String, Folder>()   // キーは "f:番号"
+    private val folders = LinkedHashMap<String, Folder>()
+    private var pages: List<List<Place>> = listOf(emptyList())
 
     // ---------- 設定 ----------
     private var isLight = true
@@ -100,16 +103,16 @@ class MainActivity : Activity() {
     private var showBadges = true
     private var iosBar = true
     private var widgetGlass = false
-    private var homeWidgets = true
     private var calEvents = false
+    private var seenRev = -1
     private lateinit var font: Typeface
 
     // ---------- 寸法（iPhone の比率に合わせる） ----------
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun dpf(v: Float) = v * resources.displayMetrics.density
     private val screenW by lazy { resources.displayMetrics.widthPixels }
-    private val iconPx by lazy { (screenW * 0.153f).toInt() }          // アイコンは画面幅の約15%
-    private val cw by lazy { (screenW + iconPx) / 5f }                  // 1列の幅（外側と内側のすき間が同じ）
+    private val iconPx by lazy { (screenW * 0.153f).toInt() }
+    private val cw by lazy { (screenW + iconPx) / 5f }
     private val side by lazy { (screenW - cw * 4) / 2f }
     private val iconPad by lazy { (iconPx * 0.15f).toInt() }
     private val statusH by lazy { resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) resources.getDimensionPixelSize(it) else dp(28) } }
@@ -117,8 +120,8 @@ class MainActivity : Activity() {
     private var imeH = 0
     private val dockH by lazy { iconPx + dp(30) }
     private val pillH by lazy { dp(32) }
-    private val smallW by lazy { (cw + iconPx).toInt() }                // 小さいウィジェット（正方形）
-    private val mediumW by lazy { (cw * 3 + iconPx).toInt() }           // 中くらいのウィジェット
+    private val smallW by lazy { (cw + iconPx).toInt() }
+    private val mediumW by lazy { (cw * 3 + iconPx).toInt() }
     private val widgetGap by lazy { (cw - iconPx).toInt() }
 
     // ---------- 画面の部品 ----------
@@ -154,6 +157,7 @@ class MainActivity : Activity() {
         font = AppFonts.typeface(this, 0)
         Wa.loadAccent(this)
         loadSettings()
+        seenRev = prefs.getInt("rev", 0)
         navInset = resources.getIdentifier("navigation_bar_height", "dimen", "android").let { if (it > 0) resources.getDimensionPixelSize(it) else dp(16) }
 
         root = RootLayout(this)
@@ -161,7 +165,6 @@ class MainActivity : Activity() {
         root.addView(home, FrameLayout.LayoutParams(-1, -1))
         wallView = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         home.addView(wallView, FrameLayout.LayoutParams(-1, -1))
-        // 今日・App ライブラリのときの、ぼかした背景
         blurLayer = FrameLayout(this).apply { alpha = 0f }
         blurImage = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
         blurTint = View(this)
@@ -174,7 +177,7 @@ class MainActivity : Activity() {
         home.addView(dockView)
         pill = PillView(this).apply { font = this@MainActivity.font; setOnClickListener { if (!editMode) openSpotlight() } }
         home.addView(pill)
-        editBtn = glassButton("編集") { openSettings() }
+        editBtn = glassButton("編集") { showEditMenu() }
         doneBtn = glassButton("完了") { setEdit(false) }
         home.addView(editBtn); home.addView(doneBtn)
         statusBar = StatusBarView(this).apply { font = this@MainActivity.font }
@@ -187,9 +190,7 @@ class MainActivity : Activity() {
         pager.onScrollFraction = { updateChrome(it) }
         pager.onPullDown = { if (!editMode && overlay == null && pager.current in firstHome..homePages) openSpotlight() }
         root.topZone = statusH + dp(10)
-        root.onTopSwipe = { fx ->
-            if (iosBar && overlay == null && !editMode) { expandShade(fx > 0.6f); true } else false
-        }
+        root.onTopSwipe = { fx -> if (iosBar && overlay == null && !editMode) { expandShade(fx > 0.6f); true } else false }
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             if (v.width > 0 && (v.width != lastW || v.height != lastH)) { lastW = v.width; lastH = v.height; applyWallpaper(); buildAll() }
         }
@@ -225,12 +226,13 @@ class MainActivity : Activity() {
         showBadges = prefs.getBoolean("badges", true)
         iosBar = prefs.getBoolean("ios_bar", true)
         widgetGlass = prefs.getBoolean("widget_glass", false)
-        homeWidgets = prefs.getBoolean("home_widgets", true)
         calEvents = prefs.getBoolean("cal_events", false)
         isLight = ThemeClock.isLight(this, prefs.getInt("theme", 2))
     }
 
-    // 画面いっぱいに描く。Android のステータスバーは隠して、iPhone 風のものを自分で描く
+    // 設定を変えたら rev が増える（設定アプリから戻ったときに反映）
+    private fun bump() = prefs.edit().putInt("rev", prefs.getInt("rev", 0) + 1).apply().also { seenRev = prefs.getInt("rev", 0) }
+
     private fun setupWindow() {
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -268,18 +270,20 @@ class MainActivity : Activity() {
             bottomMargin = navInset + dp(6) + dockH + dp(12)
         }
         val bm = (side + (cw - iconPx) / 2 - dp(4)).toInt()
-        val bh = dp(32)
-        val bt = ((statusH - bh) / 2).coerceAtLeast(dp(4)) + dp(2)
-        editBtn.layoutParams = FrameLayout.LayoutParams(-2, bh, Gravity.TOP or Gravity.START).apply { topMargin = bt; leftMargin = bm }
-        doneBtn.layoutParams = FrameLayout.LayoutParams(-2, bh, Gravity.TOP or Gravity.END).apply { topMargin = bt; rightMargin = bm }
+        val bt = ((statusH - BTN_H()) / 2).coerceAtLeast(dp(4)) + dp(2)
+        editBtn.layoutParams = FrameLayout.LayoutParams(-2, BTN_H(), Gravity.TOP or Gravity.START).apply { topMargin = bt; leftMargin = bm }
+        doneBtn.layoutParams = FrameLayout.LayoutParams(-2, BTN_H(), Gravity.TOP or Gravity.END).apply { topMargin = bt; rightMargin = bm }
         statusBar.layoutParams = FrameLayout.LayoutParams(-1, statusH, Gravity.TOP)
         dockView.post { dockView.background = Glass.Panel(dockView, root, dockH * 0.42f) }
         pill.post { pill.background = Glass.Panel(pill, root, pillH / 2f) }
     }
 
+    private fun BTN_H() = dp(32)
+
+    // 編集・完了：すりガラスのカプセル（高さが決まる前でも丸くなるよう、半径は固定）
     private fun glassButton(t: String, act: () -> Unit) = TextView(this).apply {
         text = t; textSize = 15f; gravity = Gravity.CENTER; setTypeface(font, Typeface.BOLD)
-        setPadding(dp(16), 0, dp(16), 0); visibility = View.GONE
+        setPadding(dp(18), 0, dp(18), 0); visibility = View.GONE
         setOnClickListener { act() }
     }
 
@@ -328,6 +332,15 @@ class MainActivity : Activity() {
         registerReceiver(batteryRx, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         main.removeCallbacks(tick); main.post(tick)
         statusBar.refresh()
+        // 設定アプリで何か変わっていたら反映
+        val rev = prefs.getInt("rev", 0)
+        if (rev != seenRev) {
+            seenRev = rev
+            loadSettings(); setupWindow()
+            if (prefs.getBoolean("relayout", false)) { prefs.edit().remove("relayout").apply(); if (apps.isNotEmpty()) restoreLayout() }
+            loadEvents()
+            applyTheme()
+        }
         playReturn()
     }
 
@@ -338,8 +351,6 @@ class MainActivity : Activity() {
         main.removeCallbacks(tick)
     }
 
-    // ホームボタン：ほかのアプリから戻るときは、そのままのページ
-    // ホームにいるときに押したら：開いているものを閉じる → 編集をやめる → 最初のページ
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (!resumed) return
@@ -359,7 +370,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // 画面のいちばん上から下へ：通知（右寄りはクイック設定）
     private fun expandShade(settings: Boolean) {
         try {
             @Suppress("WrongConstant") val sb = getSystemService("statusbar")
@@ -381,7 +391,6 @@ class MainActivity : Activity() {
                 val inst = try { packageManager.getPackageInfo(info.componentName.packageName, 0).firstInstallTime } catch (e: Exception) { 0L }
                 map[key] = App(key, info.label.toString(), info.componentName.packageName, info.componentName, bmp, ai.category, inst)
             }
-            // ブラウザなどから「ホーム画面に追加」したもの
             try {
                 if (la.hasShortcutHostPermission()) {
                     val q = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
@@ -404,7 +413,15 @@ class MainActivity : Activity() {
     }
 
     private fun isFolder(k: String) = k.startsWith("f:")
-    private fun valid(k: String) = if (isFolder(k)) folders[k]?.items?.isNotEmpty() == true else k in apps
+    private fun isWidget(k: String) = k.startsWith("w:")
+    private fun wType(k: String) = k.split(":").getOrElse(1) { "" }
+    private fun wSize(k: String) = k.split(":").getOrElse(2) { "s" }
+    private val WIDGET_TYPES = listOf("weather", "calendar", "clock", "battery", "siri")
+    private fun valid(k: String) = when {
+        isFolder(k) -> folders[k]?.items?.isNotEmpty() == true
+        isWidget(k) -> wType(k) in WIDGET_TYPES
+        else -> k in apps
+    }
 
     private fun restoreLayout() {
         val first = !prefs.contains("order")
@@ -416,8 +433,14 @@ class MainActivity : Activity() {
         prefs.getString("order", "")!!.split("\n").filter { it.isNotEmpty() }.forEach { order.add(it) }
         prefs.getString("dock", "")!!.split("\n").filter { it in apps }.forEach { dock.add(it) }
         prefs.getString("hidden", "")!!.split("\n").filter { it in apps }.forEach { hidden.add(it) }
-        // フォルダの中身が1つ以下になったら、フォルダをなくす
         for (fk in folders.keys.toList()) dissolveIfNeeded(fk)
+        // 前の版からの引き継ぎ・初めて：1ページ目の上に 天気とカレンダー
+        if (first || !prefs.getBoolean("v3", false)) {
+            if (prefs.getBoolean("home_widgets", true) && order.none { isWidget(it) }) {
+                order.add(0, "w:calendar:s:2"); order.add(0, "w:weather:s:1")
+            }
+            prefs.edit().putBoolean("v3", true).apply()
+        }
         order.retainAll { valid(it) }
         if (first) for (k in defaultDock()) if (k in apps && k !in dock && dock.size < 4) dock.add(k)
         val inFolders = folders.values.flatMap { it.items }.toSet()
@@ -454,6 +477,32 @@ class MainActivity : Activity() {
     private fun homeItems() = order.filter { valid(it) && it !in hidden }
     private fun onHome(k: String) = k in order || k in dock || folders.values.any { k in it.items }
 
+    // ---------- ページ割り：4列×6段に先頭から詰める ----------
+    private fun sizeOf(k: String): Pair<Int, Int> = if (!isWidget(k)) 1 to 1 else when (wSize(k)) { "m" -> 4 to 2; else -> 2 to 2 }
+
+    private fun computePages(items: List<String>): List<List<Place>> {
+        val out = mutableListOf<List<Place>>()
+        var grid = Array(6) { BooleanArray(4) }
+        var cur = mutableListOf<Place>()
+        fun free(w: Int, h: Int): Pair<Int, Int>? {
+            for (r in 0..6 - h) for (c in 0..4 - w) {
+                var ok = true
+                for (i in r until r + h) for (j in c until c + w) if (grid[i][j]) ok = false
+                if (ok) return r to c
+            }
+            return null
+        }
+        for (k in items) {
+            val (w, h) = sizeOf(k)
+            var pos = free(w, h)
+            if (pos == null) { out.add(cur); cur = mutableListOf(); grid = Array(6) { BooleanArray(4) }; pos = free(w, h) ?: continue }
+            for (i in pos.first until pos.first + h) for (j in pos.second until pos.second + w) grid[i][j] = true
+            cur.add(Place(k, pos.first, pos.second, w, h))
+        }
+        out.add(cur)
+        return out
+    }
+
     // ========================================================
     // 壁紙とテーマ
     private fun applyWallpaper() {
@@ -474,7 +523,6 @@ class MainActivity : Activity() {
         wallView.setImageBitmap(Glass.wall)
         blurImage.setImageBitmap(Glass.blur)
         blurTint.setBackgroundColor(if (isLight) Color.argb(90, 255, 255, 255) else Color.argb(110, 0, 0, 0))
-        // 壁紙の上のほうが明るければ、ステータスバーの文字を黒に
         Glass.wall?.let { b ->
             var sum = 0f; var n = 0
             val y = (statusH * 0.6f).toInt().coerceIn(0, b.height - 1)
@@ -484,7 +532,7 @@ class MainActivity : Activity() {
         }
         for (b in listOf(editBtn, doneBtn)) {
             b.setTextColor(inkC)
-            b.post { b.background = Glass.Panel(b, root, b.height / 2f, 3) }
+            b.background = Glass.Panel(b, root, BTN_H() / 2f, 3)
         }
         dockView.background?.invalidateSelf(); pill.background?.invalidateSelf()
     }
@@ -495,7 +543,6 @@ class MainActivity : Activity() {
         buildAll()
     }
 
-    // 今日・App ライブラリでは、ドックと検索を隠して背景をぼかす
     private fun updateChrome(f: Float) {
         val lib = (homePages + 1).toFloat()
         val a = when {
@@ -512,7 +559,7 @@ class MainActivity : Activity() {
     }
 
     // ========================================================
-    // ぼかし（Android 12 以降）：メニューやフォルダを開いたとき、後ろのホームをぼかす
+    // ぼかし（Android 12 以降）：ホーム全体を1枚でぼかす
     private var blurAmt = 0f
     private var blurAnim: ValueAnimator? = null
     private fun setBlur(on: Boolean) {
@@ -520,14 +567,12 @@ class MainActivity : Activity() {
         blurAnim?.cancel()
         blurAnim = ValueAnimator.ofFloat(blurAmt, if (on) dpf(24f) else 0f).apply {
             duration = if (on) 240 else 200
-            addUpdateListener { blurAmt = it.animatedValue as Float; applyBlur() }
+            addUpdateListener {
+                blurAmt = it.animatedValue as Float
+                home.setRenderEffect(if (blurAmt < 0.5f) null else RenderEffect.createBlurEffect(blurAmt, blurAmt, Shader.TileMode.CLAMP))
+            }
             start()
         }
-    }
-    private fun applyBlur() {
-        if (Build.VERSION.SDK_INT < 31) return
-        val fx = if (blurAmt < 0.5f) null else RenderEffect.createBlurEffect(blurAmt, blurAmt, Shader.TileMode.CLAMP)
-        home.setRenderEffect(fx)
     }
 
     // ========================================================
@@ -541,18 +586,10 @@ class MainActivity : Activity() {
         cancelJiggles()
         pager.removeAllViews()
         widgets.clear()
-        val items = homeItems()
-        val firstCap = if (homeWidgets) 16 else 24
-        homePages = if (items.size <= firstCap) 1 else 1 + (items.size - firstCap + 23) / 24
-        if (editMode) homePages += 1      // 編集中は空のページを1つ足す
+        pages = computePages(homeItems())
+        homePages = pages.size + if (editMode && pages.last().isNotEmpty()) 1 else 0
         pager.addView(buildToday())
-        var idx = 0
-        for (p in 0 until homePages) {
-            val n = if (p == 0) firstCap else 24
-            val keys = items.subList(minOf(idx, items.size), minOf(idx + n, items.size))
-            pager.addView(buildHomePage(p, keys))
-            idx += n
-        }
+        for (p in 0 until homePages) pager.addView(buildHomePage(pages.getOrElse(p) { emptyList() }))
         pager.addView(buildLibrary())
         buildDock()
         val target = when {
@@ -575,64 +612,173 @@ class MainActivity : Activity() {
     private fun cellH() = (pillTopY() - dp(6) - gridTop()) / 6f
     private fun dockTopY() = root.height - (navInset + dp(6) + dockH)
 
-    private fun buildHomePage(p: Int, keys: List<String>): View {
+    private fun buildHomePage(places: List<Place>): View {
         val page = FrameLayout(this).apply { clipChildren = false }
         page.setOnLongClickListener { if (!editMode) { page.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); setEdit(true) }; true }
         page.setOnClickListener { if (editMode) setEdit(false) }
         val ch = cellH(); val top = gridTop()
-        var slot = 0
-        if (p == 0 && homeWidgets) {
-            val ws = listOf<WidgetView>(WeatherWidget(this, false).apply { data = Weather.cur }, CalendarWidget(this).apply { events = cachedEvents })
-            ws.forEachIndexed { i, w ->
-                val box = widgetBox(w, smallW, smallW, removable = true) {
-                    if (i == 0) openWeatherApp()
-                    else safeStart(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR))
-                }
-                page.addView(box, FrameLayout.LayoutParams(smallW, smallW).apply {
-                    leftMargin = (side + i * 2 * cw + (cw - iconPx) / 2).toInt(); topMargin = top + iconPad
+        for (pl in places) {
+            if (isWidget(pl.key)) {
+                val w = if (pl.w == 4) mediumW else smallW
+                page.addView(widgetBox(pl.key), FrameLayout.LayoutParams(w, smallW).apply {
+                    leftMargin = (side + pl.col * cw + (cw - iconPx) / 2).toInt(); topMargin = (top + pl.row * ch + iconPad).toInt()
+                })
+            } else {
+                page.addView(itemCell(pl.key, inDock = false), FrameLayout.LayoutParams(cw.toInt(), ch.toInt()).apply {
+                    leftMargin = (side + pl.col * cw).toInt(); topMargin = (top + pl.row * ch).toInt()
                 })
             }
-            slot = 8
-        }
-        keys.forEachIndexed { i, k ->
-            val s = slot + i
-            page.addView(itemCell(k, inDock = false), FrameLayout.LayoutParams(cw.toInt(), ch.toInt()).apply {
-                leftMargin = (side + (s % 4) * cw).toInt(); topMargin = (top + (s / 4) * ch).toInt()
-            })
         }
         return page
     }
 
-    // ウィジェットの箱：標準は色の板、ガラスはすりガラス。長押しでメニュー、編集中は揺れて「−」
-    private fun widgetBox(w: WidgetView, width: Int, height: Int, removable: Boolean, onTap: () -> Unit): FrameLayout {
-        w.light = isLight; w.font = font; w.glass = widgetGlass; widgets.add(w)
-        val box = FrameLayout(this).apply { clipChildren = false }
-        val inner = FrameLayout(this)
-        inner.addView(w, FrameLayout.LayoutParams(-1, -1))
-        box.addView(inner, FrameLayout.LayoutParams(width, height))
-        if (widgetGlass) inner.post { inner.background = Glass.Panel(inner, root, minOf(width, height) * 0.14f) }
-        box.setOnClickListener { if (editMode) setEdit(false) else onTap() }
-        box.setOnLongClickListener {
-            if (!editMode) { box.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); if (removable) showWidgetMenu(inner) else setEdit(true) }
-            true
+    // ========================================================
+    // ウィジェット
+    private fun widgetName(type: String) = when (type) {
+        "weather" -> "天気"; "calendar" -> "カレンダー"; "clock" -> "時計"; "battery" -> "バッテリー"; else -> "Siri からの提案"
+    }
+    private fun widgetDesc(type: String) = when (type) {
+        "weather" -> "現在地の天気と、この先の予報を表示します。"
+        "calendar" -> "日付と、今日これからの予定を表示します。"
+        "clock" -> "時刻を表示します。中サイズは世界の4都市の時刻です。"
+        "battery" -> "このスマホのバッテリー残量を表示します。"
+        else -> "よく使うAppをすぐに開けます。"
+    }
+    private fun widgetSizes(type: String) = when (type) { "siri" -> listOf("m"); else -> listOf("s", "m") }
+
+    // 中身（板の上に描くもの）
+    private fun widgetContent(type: String, size: String): View = when (type) {
+        "weather" -> WeatherWidget(this, size == "m").apply { data = Weather.cur }
+        "calendar" -> CalendarWidget(this, size == "m").apply { events = cachedEvents }
+        "clock" -> if (size == "m") WorldClockWidget(this) else ClockWidget(this)
+        "battery" -> BatteryWidget(this, size == "m").apply { level = batteryLevel; charging = this@MainActivity.charging }
+        else -> suggestionsView(4)
+    }
+
+    private fun widgetTap(type: String) {
+        when (type) {
+            "weather" -> openWeatherApp()
+            "calendar" -> safeStart(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR))
+            "clock" -> safeStart(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
+            "battery" -> safeStart(Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
         }
-        if (editMode && removable) {
+    }
+
+    // Siri からの提案（アイコンが並ぶ、すりガラスの板）
+    private fun suggestionsView(n: Int): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(8), dp(6), dp(4)) }
+        box.addView(appGrid(suggestions(n), closeFirst = false))
+        return box
+    }
+
+    private fun widgetBox(key: String): View {
+        val type = wType(key); val size = wSize(key)
+        val content = widgetContent(type, size)
+        val glass = widgetGlass || type == "siri"
+        if (content is WidgetView) { content.light = isLight; content.font = font; content.glass = glass; widgets.add(content) }
+        val box = FrameLayout(this).apply { tag = key; clipChildren = false }
+        val inner = FrameLayout(this)
+        inner.addView(content, FrameLayout.LayoutParams(-1, -1))
+        box.addView(inner, FrameLayout.LayoutParams(-1, -1))
+        if (glass) inner.post { inner.background = Glass.Panel(inner, root, smallW * 0.14f) }
+        if (editMode) {
             jiggle(inner)
-            box.addView(minusBadge { askRemoveWidgets() }, FrameLayout.LayoutParams(dp(24), dp(24)).apply { leftMargin = -dp(8); topMargin = -dp(8) })
+            box.addView(minusBadge { askRemoveWidget(key) }, FrameLayout.LayoutParams(dp(24), dp(24)).apply { leftMargin = -dp(8); topMargin = -dp(8) })
+            val t = editTouch(key, null)
+            box.setOnTouchListener(t)
+            if (content !is WidgetView) content.setOnTouchListener(t)
+        } else {
+            box.setOnClickListener { widgetTap(type) }
+            box.setOnLongClickListener { box.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); showWidgetMenu(key, inner); true }
         }
         return box
     }
 
-    private fun askRemoveWidgets() {
-        iosAlert("ウィジェットを削除しますか？", "このウィジェットを削除しても、データは削除されません。",
-            listOf(Triple("削除", 2) { homeWidgets = false; prefs.edit().putBoolean("home_widgets", false).apply(); buildAll() },
-                Triple("キャンセル", 1) {}))
+    private fun askRemoveWidget(key: String) {
+        iosAlert("“${widgetName(wType(key))}”ウィジェットを削除しますか？", "このウィジェットを削除しても、データは削除されません。",
+            listOf(Triple("削除", 2) { order.remove(key); saveLayout(); buildAll() }, Triple("キャンセル", 1) {}))
     }
 
-    private fun showWidgetMenu(anchor: View) {
-        showMenu(anchor, null, listOf(listOf(
-            MItem("ホーム画面を編集", "grid") { setEdit(true) },
-            MItem("ウィジェットを削除", "minus", red = true) { askRemoveWidgets() })))
+    private fun showWidgetMenu(key: String, anchor: View) {
+        val type = wType(key); val size = wSize(key)
+        val items = mutableListOf<MItem>()
+        for (s in widgetSizes(type)) if (s != size) items.add(MItem(if (s == "m") "中サイズにする" else "小サイズにする", "grid") {
+            val i = order.indexOf(key); if (i >= 0) { order[i] = "w:$type:$s:${key.split(":").getOrElse(3) { "0" }}"; saveLayout(); buildAll() }
+        })
+        items.add(MItem("ホーム画面を編集", "grid") { setEdit(true) })
+        items.add(MItem("ウィジェットを削除", "minus", red = true) { askRemoveWidget(key) })
+        showMenu(anchor, null, listOf(items))
+    }
+
+    private fun addWidget(type: String, size: String) {
+        val k = "w:$type:$size:${System.currentTimeMillis()}"
+        val p = (pager.current - firstHome).coerceIn(0, pages.size - 1)
+        val first = pages.getOrNull(p)?.firstOrNull()?.key
+        if (first != null && first in order) order.add(order.indexOf(first), k) else order.add(k)
+        saveLayout()
+        if (!editMode) editMode = true
+        buildAll()
+        pager.snapTo(firstHome + p, false)
+    }
+
+    // ウィジェットを追加（下から出てくるシート。見本をタップで追加）
+    private fun openWidgetGallery() {
+        val fl = FrameLayout(this).apply { setBackgroundColor(Color.argb(60, 0, 0, 0)); setOnClickListener { closeOverlay() } }
+        val sheetH = (root.height * 0.86f).toInt()
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; isClickable = true; clipToOutline = true
+            background = GradientDrawable().apply {
+                cornerRadii = floatArrayOf(dpf(34f), dpf(34f), dpf(34f), dpf(34f), 0f, 0f, 0f, 0f)
+                setColor(if (isLight) Color.parseColor("#F2F2F7") else Color.parseColor("#1C1C1E"))
+            }
+        }
+        // つまみ
+        sheet.addView(View(this).apply { background = GradientDrawable().apply { cornerRadius = dpf(3f); setColor(if (isLight) Color.parseColor("#C7C7CC") else Color.parseColor("#48484A")) } },
+            LinearLayout.LayoutParams(dp(36), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8) })
+        val head = FrameLayout(this)
+        head.addView(TextView(this).apply { text = "ウィジェット"; textSize = 17f; setTypeface(font, Typeface.BOLD); setTextColor(inkC); gravity = Gravity.CENTER },
+            FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        head.addView(object : View(this) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(c: Canvas) {
+                val r = width / 2f
+                p.style = Paint.Style.FILL; p.color = if (isLight) Color.parseColor("#E3E3E8") else Color.parseColor("#3A3A3C"); c.drawCircle(r, r, r, p)
+                p.color = if (isLight) Color.parseColor("#6E6E73") else Color.parseColor("#AEAEB2"); p.strokeWidth = dpf(2f); p.strokeCap = Paint.Cap.ROUND
+                c.drawLine(r * 0.65f, r * 0.65f, r * 1.35f, r * 1.35f, p); c.drawLine(r * 1.35f, r * 0.65f, r * 0.65f, r * 1.35f, p)
+            }
+        }.apply { setOnClickListener { closeOverlay() } }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(16) })
+        sheet.addView(head, LinearLayout.LayoutParams(-1, dp(44)))
+        val sc = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, navInset + dp(30)) }
+        sc.addView(col)
+        val sub = if (isLight) Color.parseColor("#6E6E73") else Color.parseColor("#AEAEB2")
+        for (type in WIDGET_TYPES) {
+            col.addView(TextView(this).apply { text = widgetName(type); textSize = 22f; setTypeface(font, Typeface.BOLD); setTextColor(inkC); setPadding(dp(20), dp(18), dp(20), dp(2)) })
+            col.addView(TextView(this).apply { text = widgetDesc(type); textSize = 14f; typeface = font; setTextColor(sub); setPadding(dp(20), 0, dp(20), dp(10)) })
+            val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; setPadding(dp(20), dp(4), dp(20), dp(8)) }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+            for (size in widgetSizes(type)) {
+                val w = if (size == "m") mediumW else smallW
+                val item = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+                val prev = FrameLayout(this).apply { elevation = dpf(3f) }
+                val content = widgetContent(type, size)
+                if (content is WidgetView) { content.light = isLight; content.font = font; content.glass = false; widgets.add(content) }
+                else prev.background = GradientDrawable().apply { cornerRadius = smallW * 0.14f; setColor(if (isLight) Color.parseColor("#8E8E93") else Color.parseColor("#3A3A3C")) }
+                prev.addView(content, FrameLayout.LayoutParams(-1, -1))
+                // 見本はさわれない（タップで追加）
+                prev.addView(View(this).apply { setOnClickListener { closeOverlay(fast = true); addWidget(type, size) } }, FrameLayout.LayoutParams(-1, -1))
+                item.addView(prev, LinearLayout.LayoutParams(w, smallW))
+                item.addView(TextView(this).apply { text = if (size == "m") "中" else "小"; textSize = 13f; typeface = font; setTextColor(sub); setPadding(0, dp(8), 0, 0) })
+                row.addView(item, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(18) })
+            }
+            hs.addView(row)
+            col.addView(hs)
+        }
+        sheet.addView(sc, LinearLayout.LayoutParams(-1, 0, 1f))
+        fl.addView(sheet, FrameLayout.LayoutParams(-1, sheetH, Gravity.BOTTOM))
+        showOverlay(fl)
+        sheet.translationY = sheetH.toFloat()
+        sheet.animate().translationY(0f).setDuration(340).setInterpolator(ease).start()
     }
 
     private fun openWeatherApp() {
@@ -642,6 +788,8 @@ class MainActivity : Activity() {
 
     private fun updateWeather() { widgets.filterIsInstance<WeatherWidget>().forEach { it.data = Weather.cur } }
 
+    // ========================================================
+    // ドックとアイコン
     private fun buildDock() {
         dockView.removeAllViews()
         for (k in dock) if (valid(k)) dockView.addView(itemCell(k, inDock = true), LinearLayout.LayoutParams(0, -1, 1f))
@@ -664,7 +812,6 @@ class MainActivity : Activity() {
         badge = badgeFor(k)
     }
 
-    // ホーム・ドックの1マス
     private fun itemCell(key: String, inDock: Boolean): View {
         val cell = FrameLayout(this).apply { tag = key; clipChildren = false }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false }
@@ -684,7 +831,6 @@ class MainActivity : Activity() {
             cell.addView(minusBadge { askRemove(key) }, FrameLayout.LayoutParams(dp(24), dp(24)).apply {
                 leftMargin = ((cw - ivSize) / 2 + iconPad - dp(9)).toInt(); topMargin = topOff + iconPad - dp(9)
             })
-            // アイコン本体が指を受け取るので、アイコンとマスの両方に同じ動きをつける
             val t = editTouch(key, iv)
             iv.setOnTouchListener(t); cell.setOnTouchListener(t)
         } else {
@@ -695,13 +841,12 @@ class MainActivity : Activity() {
 
     private fun jiggle(v: View) {
         val dur = 118L + (Math.random() * 30).toLong()
-        val a = ObjectAnimator.ofFloat(v, "rotation", -1.9f, 1.9f).apply {
+        val a = ObjectAnimator.ofFloat(v, "rotation", -1.6f, 1.6f).apply {
             duration = dur; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
         }
         a.start(); a.currentPlayTime = (Math.random() * dur).toLong(); jiggles.add(a)
     }
 
-    // 左上の「−」（iPhone の、グレーの丸）
     private fun minusBadge(act: () -> Unit): View = object : View(this) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(c: Canvas) {
@@ -713,7 +858,6 @@ class MainActivity : Activity() {
         }
     }.apply { setOnClickListener { act() }; elevation = dpf(2f) }
 
-    // 「−」やメニューの「Appを削除」：iPhone と同じ確認
     private fun askRemove(key: String) {
         when {
             isFolder(key) -> iosAlert("“${labelOf(key)}”を削除しますか？", "フォルダの中のAppは、App ライブラリに移動します。",
@@ -769,26 +913,19 @@ class MainActivity : Activity() {
         }
         return View.OnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    dx = e.rawX; dy = e.rawY; longFired = false; moved = false
-                    iv.isPressed = true; iv.postDelayed(lp, 420)
-                }
+                MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; longFired = false; moved = false; iv.isPressed = true; iv.postDelayed(lp, 420) }
                 MotionEvent.ACTION_MOVE -> {
                     val dist = hypot(e.rawX - dx, e.rawY - dy)
                     if (!longFired && dist > slop) { iv.removeCallbacks(lp); moved = true; iv.isPressed = false }
                     if (longFired && dist > dp(14) && dragKey == null) dragFromMenu(key, inFolder, e)
                 }
-                MotionEvent.ACTION_UP -> {
-                    iv.removeCallbacks(lp); iv.isPressed = false
-                    if (!moved && !longFired) launch(key, iv)
-                }
+                MotionEvent.ACTION_UP -> { iv.removeCallbacks(lp); iv.isPressed = false; if (!moved && !longFired) launch(key, iv) }
                 MotionEvent.ACTION_CANCEL -> { iv.removeCallbacks(lp); iv.isPressed = false }
             }
             true
         }
     }
 
-    // 長押しメニューが出たまま指を動かした：メニューを閉じて編集モードに入り、そのままドラッグ
     private fun dragFromMenu(key: String, inFolder: String?, e: MotionEvent) {
         startDrag(key, e.rawX, e.rawY)
         main.post {
@@ -806,14 +943,13 @@ class MainActivity : Activity() {
         }
     }
 
-    // 編集中のアイコン：少し動かすとドラッグ。タップでフォルダを開く
-    private fun editTouch(key: String, iv: IconView): View.OnTouchListener {
+    private fun editTouch(key: String, iv: IconView?): View.OnTouchListener {
         var dx = 0f; var dy = 0f; var started = false
         return View.OnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; started = false; pager.locked = true }
                 MotionEvent.ACTION_MOVE -> if (!started && hypot(e.rawX - dx, e.rawY - dy) > dp(6)) { started = true; startDrag(key, e.rawX, e.rawY) }
-                MotionEvent.ACTION_UP -> { if (dragKey == null) pager.locked = false; if (!started && isFolder(key)) openFolder(key, iv) }
+                MotionEvent.ACTION_UP -> { if (dragKey == null) pager.locked = false; if (!started && isFolder(key) && iv != null) openFolder(key, iv) }
                 MotionEvent.ACTION_CANCEL -> if (dragKey == null) pager.locked = false
             }
             true
@@ -829,9 +965,57 @@ class MainActivity : Activity() {
         buildAll()
     }
 
+    // 「編集」ボタン：iPhone と同じメニュー
+    private fun showEditMenu() {
+        showMenu(editBtn, null, listOf(listOf(
+            MItem("ウィジェットを追加", "plus") { openWidgetGallery() },
+            MItem("カスタマイズ", "sun") { openCustomize() }),
+            listOf(MItem("ホーム設定", "gear") { launch(SETTINGS_KEY, null) })), liftAnchor = false)
+    }
+
+    // カスタマイズ：下に出るすりガラスの板。変えるとすぐホームに反映
+    private fun openCustomize() {
+        val fl = FrameLayout(this).apply { setOnClickListener { closeOverlay() } }
+        val sheet = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isClickable = true; clipToOutline = true; setPadding(dp(18), dp(14), dp(18), dp(18)) }
+        fun title(t: String) = sheet.addView(TextView(this).apply { text = t; textSize = 13f; setTypeface(font, Typeface.BOLD); setTextColor(if (isLight) Color.argb(170, 0, 0, 0) else Color.argb(190, 255, 255, 255)); setPadding(dp(4), dp(10), 0, dp(6)) })
+        fun seg(items: List<String>, sel: Int, act: (Int) -> Unit) = sheet.addView(segmentView(items, sel) { act(it); main.postDelayed({ if (overlay === fl) { closeOverlay(fast = true); openCustomize() } }, 60) })
+        title("アイコン")
+        seg(listOf("名前あり", "名前なし"), if (showLabels) 0 else 1) { showLabels = it == 0; prefs.edit().putBoolean("labels", showLabels).apply(); bump(); buildAll() }
+        title("外観")
+        seg(listOf("自動", "ダーク", "ライト"), when (prefs.getInt("theme", 2)) { 0 -> 1; 1 -> 2; else -> 0 }) {
+            prefs.edit().putInt("theme", when (it) { 1 -> 0; 2 -> 1; else -> 2 }).apply(); bump(); applyTheme()
+        }
+        title("ガラス")
+        seg(Glass.LEVEL_NAMES, prefs.getInt("glass", 1)) { prefs.edit().putInt("glass", it).apply(); bump(); applyTheme() }
+        title("ウィジェット")
+        seg(listOf("標準", "ガラス"), if (widgetGlass) 1 else 0) { widgetGlass = it == 1; prefs.edit().putBoolean("widget_glass", widgetGlass).apply(); bump(); buildAll() }
+        fl.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(10), 0, dp(10), navInset + dp(10)) })
+        showOverlay(fl, blur = false)
+        sheet.post { sheet.background = Glass.Panel(sheet, root, dpf(34f), 3) }
+        sheet.translationY = dpf(300f); sheet.animate().translationY(0f).setDuration(300).setInterpolator(ease).start()
+    }
+
+    private fun segmentView(items: List<String>, sel: Int, act: (Int) -> Unit): View {
+        val t = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setPadding(dp(2), dp(2), dp(2), dp(2))
+            background = GradientDrawable().apply { cornerRadius = dpf(10f); setColor(if (isLight) Color.argb(30, 0, 0, 0) else Color.argb(40, 255, 255, 255)) }
+        }
+        items.forEachIndexed { i, s ->
+            t.addView(TextView(this).apply {
+                text = s; textSize = 14f; gravity = Gravity.CENTER; setTextColor(inkC); maxLines = 1
+                typeface = Typeface.create(font, if (i == sel) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                background = if (i == sel) GradientDrawable().apply { cornerRadius = dpf(8f); setColor(if (isLight) Color.WHITE else Color.parseColor("#636366")) } else null
+                setOnClickListener { if (i != sel) act(i) }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        return t
+    }
+
     // ---------- ドラッグ ----------
     private var dragKey: String? = null
-    private var dragView: IconView? = null
+    private var dragView: View? = null
+    private var dragHalfW = 0f; private var dragHalfH = 0f
     private var edgeSince = 0L
     private var lastFlip = 0L
     private var mergeKey: String? = null
@@ -849,12 +1033,24 @@ class MainActivity : Activity() {
         dragKey = key
         pager.locked = true
         root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        val dv = newIcon(key).apply { badge = 0; scaleX = 1.12f; scaleY = 1.12f; elevation = dpf(14f); alpha = 0.96f }
+        val dv: View
+        if (isWidget(key)) {
+            val cell = visibleCells().firstOrNull { it.tag == key }
+            val src = (cell as? ViewGroup)?.getChildAt(0) ?: cell
+            val bw = maxOf(1, src?.width ?: smallW); val bh = maxOf(1, src?.height ?: smallW)
+            val snap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+            src?.draw(Canvas(snap))
+            dv = ImageView(this).apply { setImageBitmap(snap); scaleX = 1.05f; scaleY = 1.05f; elevation = dpf(14f) }
+            root.addView(dv, FrameLayout.LayoutParams(bw, bh))
+            dragHalfW = bw / 2f; dragHalfH = bh / 2f
+        } else {
+            dv = newIcon(key).apply { badge = 0; scaleX = 1.12f; scaleY = 1.12f; elevation = dpf(14f); alpha = 0.96f }
+            root.addView(dv, FrameLayout.LayoutParams(-2, -2))
+            dragHalfW = (iconPx + iconPad * 2) / 2f; dragHalfH = dragHalfW
+        }
         dragView = dv
-        root.addView(dv, FrameLayout.LayoutParams(-2, -2))
         val (x, y) = rootXY(rx, ry)
-        val half = (iconPx + iconPad * 2) / 2f
-        dv.x = x - half; dv.y = y - half
+        dv.x = x - dragHalfW; dv.y = y - dragHalfH
         hideDragged()
         root.dragHandler = { ev -> onDragEvent(ev) }
     }
@@ -864,7 +1060,6 @@ class MainActivity : Activity() {
         for (c in visibleCells()) if (c.tag == k) c.visibility = View.INVISIBLE
     }
 
-    // 今のページとドックにある、マス（tag にキー）
     private fun visibleCells(): List<View> {
         val out = mutableListOf<View>()
         fun walk(v: View) {
@@ -887,11 +1082,9 @@ class MainActivity : Activity() {
     private fun onDragEvent(e: MotionEvent): Boolean {
         val key = dragKey ?: return false
         val (x, y) = rootXY(e.rawX, e.rawY)
-        val half = (iconPx + iconPad * 2) / 2f
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                dragView?.x = x - half; dragView?.y = y - half
-                // 端で止めると、となりのページへ
+                dragView?.x = x - dragHalfW; dragView?.y = y - dragHalfH
                 val edge = x < dp(22) || x > root.width - dp(22)
                 val now = System.currentTimeMillis()
                 if (edge && now - lastFlip > 800) {
@@ -902,7 +1095,8 @@ class MainActivity : Activity() {
                         edgeSince = 0L; lastFlip = now
                     }
                 } else if (!edge) edgeSince = 0L
-                track(key, x, y)
+                // ウィジェットは左上の角あたりで場所を決める
+                if (isWidget(key)) track(key, x - dragHalfW + cw / 2, y - dragHalfH + cellH() / 2) else track(key, x, y)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> drop(key)
         }
@@ -913,26 +1107,26 @@ class MainActivity : Activity() {
     private fun track(key: String, x: Float, y: Float) {
         var spot: String? = null
         var merge: String? = null
-        if (y > dockTopY() - dp(4)) {
-            if (!isFolder(key)) {
-                val slot = ((x - dockView.left - dockView.paddingLeft) / cw).toInt().coerceIn(0, 3)
-                spot = "d:$slot"
-            }
+        if (y > dockTopY() - dp(4) && !isWidget(key)) {
+            if (!isFolder(key)) spot = "d:" + ((x - dockView.left - dockView.paddingLeft) / cw).toInt().coerceIn(0, 3)
         } else {
             val p = pager.current - firstHome
             if (p in 0 until homePages && y > gridTop()) {
                 val ch = cellH()
                 val col = ((x - side) / cw).toInt().coerceIn(0, 3)
                 val row = ((y - gridTop()) / ch).toInt().coerceIn(0, 5)
-                var s = row * 4 + col
-                if (p == 0 && homeWidgets) s -= 8
-                if (s >= 0) {
-                    val cx = side + col * cw + cw / 2
-                    val cy = gridTop() + row * ch + iconPad + iconPx / 2f
-                    val target = itemAt(p, s)
-                    if (target != null && target != key && !isFolder(key) &&
-                        abs(x - cx) < iconPx * 0.32f && abs(y - cy) < iconPx * 0.32f) merge = target
-                    else spot = "h:$p:$s"
+                val places = pages.getOrElse(p) { emptyList() }
+                val cover = places.firstOrNull { row in it.row until it.row + it.h && col in it.col until it.col + it.w }
+                if (cover != null && cover.key != key) {
+                    val cx = side + cover.col * cw + cw / 2
+                    val cy = gridTop() + cover.row * ch + iconPad + iconPx / 2f
+                    if (!isWidget(cover.key) && !isWidget(key) && !isFolder(key) &&
+                        abs(x - cx) < iconPx * 0.32f && abs(y - cy) < iconPx * 0.32f) merge = cover.key
+                    else spot = "k:${cover.key}"
+                } else if (cover == null) {
+                    val idx = row * 4 + col
+                    val after = places.firstOrNull { it.key != key && it.row * 4 + it.col > idx }
+                    spot = if (after != null) "k:${after.key}" else "e:$p"
                 }
             }
         }
@@ -948,44 +1142,34 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun itemAt(page: Int, s: Int): String? {
-        val firstCap = if (homeWidgets) 16 else 24
-        val base = if (page == 0) 0 else firstCap + (page - 1) * 24
-        return homeItems().getOrNull(base + s)
-    }
-
-    // 並べ替えを実行
+    // 並べ替えを実行（変わらないときは何もしない）
     private fun applySpot(spot: String) {
         val key = dragKey ?: return
-        val parts = spot.split(":")
-        if (parts[0] == "d") {
-            val slot = parts[1].toInt()
-            if (key in dock) {
-                val cur = dock.indexOf(key); val t = slot.coerceAtMost(dock.size - 1)
-                if (t == cur) return
-                dock.removeAt(cur); dock.add(t, key)
-            } else {
-                if (dock.size >= 4) return
-                order.remove(key); dock.add(slot.coerceAtMost(dock.size), key)
+        val newOrder = order.toMutableList(); val newDock = dock.toMutableList()
+        val kind = spot.substringBefore(":"); val arg = spot.substringAfter(":")
+        when (kind) {
+            "d" -> {
+                val slot = arg.toInt()
+                if (key in newDock) { val cur = newDock.indexOf(key); newDock.removeAt(cur); newDock.add(slot.coerceAtMost(newDock.size), key) }
+                else { if (newDock.size >= 4) return; newOrder.remove(key); newDock.add(slot.coerceAtMost(newDock.size), key) }
             }
-        } else {
-            val page = parts[1].toInt(); val s = parts[2].toInt()
-            val firstCap = if (homeWidgets) 16 else 24
-            val cap = if (page == 0) firstCap else 24
-            val base = if (page == 0) 0 else firstCap + (page - 1) * 24
-            val cur = homeItems().indexOf(key)
-            val wasDock = key in dock
-            dock.remove(key); order.remove(key)
-            val list = homeItems()
-            val t = minOf(base + s, list.size, base + cap - 1).coerceAtLeast(0)
-            val anchor = list.getOrNull(t)
-            if (anchor == null) order.add(key) else order.add(order.indexOf(anchor), key)
-            if (!wasDock && cur == t) return
+            "k" -> {
+                if (arg == key || arg !in newOrder) return
+                newOrder.remove(key); newDock.remove(key)
+                newOrder.add(newOrder.indexOf(arg), key)
+            }
+            "e" -> {
+                val p = arg.toInt()
+                val last = pages.getOrElse(p) { emptyList() }.lastOrNull { it.key != key }?.key
+                newOrder.remove(key); newDock.remove(key)
+                if (last == null || last !in newOrder) newOrder.add(key) else newOrder.add(newOrder.indexOf(last) + 1, key)
+            }
         }
+        if (newOrder == order && newDock == dock) return
+        order.clear(); order.addAll(newOrder); dock.clear(); dock.addAll(newDock)
         rebuildKeepingDrag()
     }
 
-    // 作り直して、ほかのアイコンは元の場所からすっと動かす
     private fun rebuildKeepingDrag() {
         val old = HashMap<String, Pair<Float, Float>>()
         for (c in visibleCells()) { val a = IntArray(2); c.getLocationInWindow(a); old[c.tag as String] = a[0].toFloat() to a[1].toFloat() }
@@ -1020,9 +1204,9 @@ class MainActivity : Activity() {
         val dv = dragView ?: return
         dragView = null
         root.post {
-            val target = findIcon(key)
-            if (target == null) { root.removeView(dv); return@post }
             val cell = visibleCells().firstOrNull { it.tag == key }
+            val target: View? = if (isWidget(key)) (cell as? ViewGroup)?.getChildAt(0) else cell?.let { iconOf(it) }
+            if (target == null) { root.removeView(dv); return@post }
             cell?.visibility = View.INVISIBLE
             val a = IntArray(2); target.getLocationInWindow(a)
             val b = IntArray(2); root.getLocationInWindow(b)
@@ -1031,7 +1215,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // アイコンをアイコンに重ねた：フォルダを作る（フォルダなら中に入れる）
     private fun mergeInto(key: String, target: String) {
         order.remove(key); dock.remove(key)
         val fk: String
@@ -1059,7 +1242,7 @@ class MainActivity : Activity() {
     }
 
     // ========================================================
-    // 開く：アイコンが角丸の板になって画面いっぱいに広がる（ホームは少し奥へ）
+    // 開く・戻る
     private var zoomView: ZoomView? = null
     private var returning = false
     private var lastKey: String? = null
@@ -1067,12 +1250,14 @@ class MainActivity : Activity() {
 
     private fun launch(key: String, from: IconView?) {
         if (isFolder(key)) { openFolder(key, from); return }
-        if (key == SETTINGS_KEY) { openSettings(); return }
         val app = apps[key] ?: return
         prefs.edit().putInt("cnt_$key", prefs.getInt("cnt_$key", 0) + 1).apply()
         if (from == null || !from.isAttachedToWindow) { startApp(app, null); return }
         val r = from.iconRect(root)
-        val z = ZoomView(this).apply { this.from = r; color = Ios.iconBg(app.icon); icon = app.icon; startRadius = iconPx * 0.225f }
+        val z = ZoomView(this).apply {
+            this.from = r; icon = app.icon; startRadius = iconPx * 0.225f
+            color = if (key == SETTINGS_KEY) (if (isLight) Color.parseColor("#F2F2F7") else Color.BLACK) else Ios.iconBg(app.icon)
+        }
         zoomView?.let { root.removeView(it) }
         zoomView = z
         root.addView(z, FrameLayout.LayoutParams(-1, -1))
@@ -1092,8 +1277,11 @@ class MainActivity : Activity() {
     private fun startApp(app: App, bounds: Rect?) {
         try {
             val opts = ActivityOptions.makeCustomAnimation(this, R.anim.iori_fade_in, R.anim.iori_hold).toBundle()
-            if (app.shortcutId != null) la.startShortcut(app.pkg, app.shortcutId, bounds, opts, me)
-            else la.startMainActivity(app.comp, me, bounds, opts)
+            when {
+                app.key == SETTINGS_KEY -> startActivity(Intent(this, SettingsActivity::class.java), opts)
+                app.shortcutId != null -> la.startShortcut(app.pkg, app.shortcutId, bounds, opts, me)
+                else -> la.startMainActivity(app.comp, me, bounds, opts)
+            }
             returning = true; lastKey = app.key
         } catch (e: Exception) {
             resetHome()
@@ -1107,7 +1295,6 @@ class MainActivity : Activity() {
         updateChrome(pager.current.toFloat())
     }
 
-    // 戻ってきた：画面いっぱいの板が、開いたアイコンへ縮んで戻る
     private fun playReturn() {
         val z = zoomView
         if (!returning || z == null) { returning = false; resetHome(); return }
@@ -1140,7 +1327,7 @@ class MainActivity : Activity() {
     }
 
     // ========================================================
-    // 重ねて出すもの（メニュー・フォルダ・検索・確認）
+    // 重ねて出すもの
     private fun showOverlay(v: View, blur: Boolean = true, closed: (() -> Unit)? = null) {
         closeOverlay(fast = true)
         overlay = v; onOverlayClosed = closed
@@ -1190,13 +1377,11 @@ class MainActivity : Activity() {
         val groups = mutableListOf<List<MItem>>()
         val app = apps[key]
         if (isFolder(key)) {
-            groups.add(listOf(MItem("名称変更", "pencil") { renameFolder(key) },
-                MItem("ホーム画面を編集", "grid") { setEdit(true) }))
+            groups.add(listOf(MItem("名称変更", "pencil") { renameFolder(key) }, MItem("ホーム画面を編集", "grid") { setEdit(true) }))
         } else if (key == SETTINGS_KEY) {
             groups.add(listOf(MItem("ホーム画面を編集", "grid") { setEdit(true) }))
         } else if (app?.shortcutId != null) {
-            groups.add(listOf(MItem("ホーム画面を編集", "grid") { setEdit(true) },
-                MItem("ブックマークを削除", "trash", red = true) { askRemove(key) }))
+            groups.add(listOf(MItem("ホーム画面を編集", "grid") { setEdit(true) }, MItem("ブックマークを削除", "trash", red = true) { askRemove(key) }))
         } else if (app != null) {
             val sc = appShortcuts(app)
             if (sc.isNotEmpty()) groups.add(sc.map { s ->
@@ -1227,24 +1412,24 @@ class MainActivity : Activity() {
         showMenu(iv, key, groups)
     }
 
-    // メニュー本体（すりガラス、項目の右に記号）。後ろはぼけて、押したものが浮く
-    private fun showMenu(anchor: View, key: String?, groups: List<List<MItem>>) {
-        val fl = FrameLayout(this).apply { setBackgroundColor(Color.argb(40, 0, 0, 0)); setOnClickListener { closeOverlay() } }
+    private fun showMenu(anchor: View, key: String?, groups: List<List<MItem>>, liftAnchor: Boolean = true) {
+        val fl = FrameLayout(this).apply { setBackgroundColor(Color.argb(if (liftAnchor) 40 else 0, 0, 0, 0)); setOnClickListener { closeOverlay() } }
         val a = IntArray(2); anchor.getLocationInWindow(a)
         val b = IntArray(2); root.getLocationInWindow(b)
         val r = if (anchor is IconView) anchor.iconRect(root)
             else RectF((a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat(), (a[0] - b[0] + anchor.width).toFloat(), (a[1] - b[1] + anchor.height).toFloat())
-        // 押したものを、ぼけていない状態で浮かせる
-        if (anchor is IconView && key != null) {
-            val lifted = newIcon(key).apply { elevation = dpf(10f) }
-            fl.addView(lifted, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = (r.left - iconPad).toInt(); topMargin = (r.top - iconPad).toInt() })
-            lifted.animate().scaleX(1.06f).scaleY(1.06f).setDuration(200).start()
-        } else {
-            val snap = Bitmap.createBitmap(maxOf(1, anchor.width), maxOf(1, anchor.height), Bitmap.Config.ARGB_8888)
-            anchor.draw(Canvas(snap))
-            val siv = ImageView(this).apply { setImageBitmap(snap); elevation = dpf(10f) }
-            fl.addView(siv, FrameLayout.LayoutParams(anchor.width, anchor.height).apply { leftMargin = r.left.toInt(); topMargin = r.top.toInt() })
-            siv.animate().scaleX(1.03f).scaleY(1.03f).setDuration(200).start()
+        if (liftAnchor) {
+            if (anchor is IconView && key != null) {
+                val lifted = newIcon(key).apply { elevation = dpf(10f) }
+                fl.addView(lifted, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = (r.left - iconPad).toInt(); topMargin = (r.top - iconPad).toInt() })
+                lifted.animate().scaleX(1.06f).scaleY(1.06f).setDuration(200).start()
+            } else {
+                val snap = Bitmap.createBitmap(maxOf(1, anchor.width), maxOf(1, anchor.height), Bitmap.Config.ARGB_8888)
+                anchor.draw(Canvas(snap))
+                val siv = ImageView(this).apply { setImageBitmap(snap); elevation = dpf(10f) }
+                fl.addView(siv, FrameLayout.LayoutParams(anchor.width, anchor.height).apply { leftMargin = r.left.toInt(); topMargin = r.top.toInt() })
+                siv.animate().scaleX(1.03f).scaleY(1.03f).setDuration(200).start()
+            }
         }
         val mw = dp(250)
         val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipToOutline = true; elevation = dpf(12f) }
@@ -1254,8 +1439,7 @@ class MainActivity : Activity() {
                 if (i > 0) menu.addView(hairline(lineC), LinearLayout.LayoutParams(-1, maxOf(1, dp(1) / 2)))
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(16), dp(12), dp(16), dp(12))
-                    background = pressBg()
+                    setPadding(dp(16), dp(12), dp(16), dp(12)); background = pressBg()
                     setOnClickListener { closeOverlay(); m.act() }
                 }
                 val col = if (m.red) Color.parseColor("#FF3B30") else inkC
@@ -1268,15 +1452,15 @@ class MainActivity : Activity() {
         }
         menu.measure(View.MeasureSpec.makeMeasureSpec(mw, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         val mh = menu.measuredHeight
-        var top = r.bottom + dp(12)
-        if (top + mh > root.height - navInset - dp(12)) top = r.top - dp(12) - mh
-        top = top.coerceAtLeast((statusH + dp(4)).toFloat())
+        var top = r.bottom + dp(10)
+        if (top + mh > root.height - navInset - dp(12)) top = r.top - dp(10) - mh
+        top = top.coerceAtLeast(dp(4).toFloat())
         var left = if (r.centerX() < root.width / 2) r.left else r.right - mw
         left = left.coerceIn(dp(12).toFloat(), (root.width - mw - dp(12)).toFloat())
         fl.addView(menu, FrameLayout.LayoutParams(mw, -2).apply { leftMargin = left.toInt(); topMargin = top.toInt() })
         showOverlay(fl)
         menu.post { menu.background = Glass.Panel(menu, root, dpf(16f), 3) }
-        menu.pivotX = r.centerX() - left; menu.pivotY = if (top > r.top) 0f else mh.toFloat()
+        menu.pivotX = (r.centerX() - left).coerceIn(0f, mw.toFloat()); menu.pivotY = if (top > r.top) 0f else mh.toFloat()
         menu.scaleX = 0.5f; menu.scaleY = 0.5f; menu.alpha = 0f
         menu.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260).setInterpolator(PathInterpolator(0.3f, 1.25f, 0.4f, 1f)).start()
     }
@@ -1336,8 +1520,7 @@ class MainActivity : Activity() {
         fl.addView(box, FrameLayout.LayoutParams(dp(270), -2, Gravity.CENTER).apply { bottomMargin = dp(120) })
         showOverlay(fl, blur = false)
         box.post { box.background = Glass.Panel(box, root, dpf(22f), 3) }
-        et.requestFocus()
-        et.postDelayed({ (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(et, 0) }, 150)
+        showKeyboard(et)
     }
 
     private fun renameFolder(fk: String) {
@@ -1346,7 +1529,7 @@ class MainActivity : Activity() {
     }
 
     // ========================================================
-    // フォルダを開く：後ろがぼけて、すりガラスの大きな板に 3列
+    // フォルダを開く
     private fun openFolder(fk: String, from: IconView?) {
         val f = folders[fk] ?: return
         openGrid(f.name, f.items.toList(), fk, from)
@@ -1389,7 +1572,6 @@ class MainActivity : Activity() {
         fl.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         showOverlay(fl) { if (fk != null) buildAll() }
         panel.post { panel.background = Glass.Panel(panel, root, dpf(40f), if (isLight) 1 else 0) }
-        // アイコンの場所から広がる
         if (from != null) {
             val r = from.iconRect(root)
             col.post {
@@ -1402,7 +1584,7 @@ class MainActivity : Activity() {
     }
 
     // ========================================================
-    // 検索（ホームで下へスワイプ・検索ボタン）。iPhone と同じく、入力欄はキーボードのすぐ上
+    // 検索
     private fun updateIme() {
         val t = imeTarget ?: return
         val lp = t.layoutParams as? FrameLayout.LayoutParams ?: return
@@ -1420,13 +1602,15 @@ class MainActivity : Activity() {
         setPadding(dp(4), dp(16), dp(4), dp(8))
     }
 
-    private fun appGrid(list: List<App>): LinearLayout {
+    private fun appGrid(list: List<App>, closeFirst: Boolean = true): LinearLayout {
         val g = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         list.chunked(4).forEach { row ->
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.forEach { a ->
                 val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-                val iv = IconView(this, (iconPx * 0.9f).toInt()).apply { bitmap = a.icon; setOnClickListener { closeOverlay(fast = true); launch(a.key, null) } }
+                val iv = IconView(this, (iconPx * 0.9f).toInt()).apply { bitmap = a.icon }
+                iv.setOnClickListener { if (editMode) return@setOnClickListener; if (closeFirst) { closeOverlay(fast = true); launch(a.key, null) } else launch(a.key, iv) }
+                if (editMode && !closeFirst) iv.isClickable = false
                 c.addView(iv)
                 c.addView(TextView(this).apply { text = a.label; textSize = 11.5f; maxLines = 1; gravity = Gravity.CENTER; typeface = font
                     ellipsize = TextUtils.TruncateAt.END; setTextColor(Color.WHITE) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = -iv.pad + dp(4); bottomMargin = dp(6) })
@@ -1466,7 +1650,6 @@ class MainActivity : Activity() {
         fl.addView(sc, FrameLayout.LayoutParams(-1, -1))
         val (bar, field) = searchField("検索")
         fl.addView(bar, FrameLayout.LayoutParams(-1, dp(46), Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), maxOf(imeH, navInset) + dp(10)) })
-        // 何もないところをタップ・下へスワイプで閉じる
         var sy = 0f
         sc.setOnTouchListener { _, e ->
             when (e.actionMasked) {
@@ -1534,7 +1717,6 @@ class MainActivity : Activity() {
         imeTarget = bar
         results.translationY = -dpf(20f); results.animate().translationY(0f).setDuration(260).setInterpolator(ease).start()
         showKeyboard(field)
-        // キーボードの高さが取れない端末向け：取れなければ入力欄を上に
         main.postDelayed({
             if (imeTarget === bar && imeH == 0 && overlay === fl) {
                 imeTarget = null
@@ -1572,30 +1754,34 @@ class MainActivity : Activity() {
         val search = PillView(this).apply { wide = true; label = "検索"; font = this@MainActivity.font; setOnClickListener { openSpotlight() } }
         col.addView(search, LinearLayout.LayoutParams(-1, dp(40)))
         search.post { search.background = Glass.Panel(search, root, dpf(20f), 0) }
-        col.addView(widgetBox(WeatherWidget(this, true).apply { data = Weather.cur }, mediumW, smallW, false) { openWeatherApp() },
-            LinearLayout.LayoutParams(mediumW, smallW).apply { topMargin = dp(20) })
+        fun box(content: View, w: Int, tap: () -> Unit): View {
+            if (content is WidgetView) { content.light = isLight; content.font = font; content.glass = widgetGlass; widgets.add(content) }
+            return FrameLayout(this).apply {
+                addView(content, FrameLayout.LayoutParams(-1, -1))
+                setOnClickListener { tap() }
+                if (widgetGlass) post { background = Glass.Panel(this, root, smallW * 0.14f) }
+            }.also { it.layoutParams = LinearLayout.LayoutParams(w, smallW) }
+        }
+        col.addView(box(WeatherWidget(this, true).apply { data = Weather.cur }, mediumW) { openWeatherApp() }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(20) })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
-        row.addView(widgetBox(ClockWidget(this), smallW, smallW, false) { safeStart(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)) },
-            LinearLayout.LayoutParams(smallW, smallW).apply { rightMargin = widgetGap })
-        row.addView(widgetBox(BatteryWidget(this).apply { level = batteryLevel; charging = this@MainActivity.charging }, smallW, smallW, false) { safeStart(Intent(Intent.ACTION_POWER_USAGE_SUMMARY)) },
-            LinearLayout.LayoutParams(smallW, smallW))
+        row.addView(box(ClockWidget(this), smallW) { widgetTap("clock") }.apply { (layoutParams as LinearLayout.LayoutParams).rightMargin = widgetGap })
+        row.addView(box(BatteryWidget(this).apply { level = batteryLevel; charging = this@MainActivity.charging }, smallW) { widgetTap("battery") })
         col.addView(row, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(20) })
-        // Siri からの提案
         val sug = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(14), dp(8), dp(6)) }
         sug.addView(TextView(this).apply { text = "Siri からの提案"; textSize = 13f; setTypeface(font, Typeface.BOLD); setTextColor(Color.argb(210, 255, 255, 255)); setPadding(dp(8), 0, 0, dp(8)) })
-        sug.addView(appGrid(suggestions(8)))
+        sug.addView(appGrid(suggestions(8), closeFirst = false))
         col.addView(sug, LinearLayout.LayoutParams(mediumW, -2).apply { topMargin = dp(20) })
         sug.post { sug.background = Glass.Panel(sug, root, smallW * 0.14f, 0) }
         col.addView(TextView(this).apply {
             text = "編集"; textSize = 15f; gravity = Gravity.CENTER; setTypeface(font, Typeface.BOLD); setTextColor(Color.WHITE)
-            setPadding(dp(18), dp(8), dp(18), dp(8)); setOnClickListener { openSettings() }
+            setPadding(dp(18), dp(8), dp(18), dp(8)); setOnClickListener { pager.snapTo(firstHome); setEdit(true) }
             post { background = Glass.Panel(this, root, height / 2f, 0) }
         }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(24) })
         return sc
     }
 
     // ========================================================
-    // App ライブラリ（右の端のページ）
+    // App ライブラリ
     private fun libraryList() = apps.values.filter { it.key != SETTINGS_KEY && it.shortcutId == null }
 
     private fun buildLibrary(): View {
@@ -1606,7 +1792,6 @@ class MainActivity : Activity() {
         val search = PillView(this).apply { wide = true; label = "App ライブラリ"; font = this@MainActivity.font; setOnClickListener { openLibrarySearch() } }
         col.addView(search, LinearLayout.LayoutParams(-1, dp(40)))
         search.post { search.background = Glass.Panel(search, root, dpf(20f), 0) }
-
         val list = libraryList()
         val groups = LinkedHashMap<String, List<App>>()
         groups["提案"] = suggestions(4)
@@ -1624,7 +1809,6 @@ class MainActivity : Activity() {
         return sc
     }
 
-    // ライブラリのフォルダ：大きいアイコン3つ＋右下に小さい4つ（押すと全部）
     private fun libFolder(name: String, list: List<App>): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         val card = FrameLayout(this)
@@ -1673,7 +1857,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ライブラリの検索：五十音・ABC 順の一覧
     private fun kanaIndex(label: String): String {
         var c = label.trim().firstOrNull() ?: return "#"
         if (c in 'ァ'..'ヶ') c -= 0x60
@@ -1753,177 +1936,6 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {}
             main.post { cachedEvents = out; widgets.filterIsInstance<CalendarWidget>().forEach { it.events = out } }
-        }
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 7) loadEvents()
-    }
-
-    // ========================================================
-    // ホーム設定（iPhone の「設定」アプリ風）
-    private fun openSettings() {
-        val d = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-        val bg = if (isLight) Color.parseColor("#F2F2F7") else Color.BLACK
-        val cardC = if (isLight) Color.WHITE else Color.parseColor("#1C1C1E")
-        val ink = inkC
-        val sub = if (isLight) Color.parseColor("#8A8A8E") else Color.parseColor("#98989F")
-        val line = if (isLight) Color.parseColor("#C6C6C8") else Color.parseColor("#38383A")
-        val blue = Color.parseColor("#007AFF")
-        val sc = ScrollView(this).apply { setBackgroundColor(bg) }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), statusH + dp(8), dp(16), navInset + dp(40)) }
-        sc.addView(col)
-        fun rebuild() { d.dismiss(); openSettings() }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        bar.addView(TextView(this).apply {
-            text = "完了"; textSize = 17f; setTypeface(font, Typeface.BOLD); setTextColor(blue)
-            setPadding(dp(12), dp(6), dp(4), dp(6)); setOnClickListener { d.dismiss() }
-        })
-        col.addView(bar)
-        col.addView(TextView(this).apply { text = "ホーム画面"; textSize = 32f; setTypeface(font, Typeface.BOLD); setTextColor(ink); setPadding(dp(4), dp(4), 0, dp(4)) })
-        var cur: LinearLayout = col
-        fun group(title: String) {
-            col.addView(TextView(this).apply { text = title; textSize = 13f; setTextColor(sub); typeface = font; setPadding(dp(16), dp(22), dp(16), dp(7)) })
-            cur = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; clipToOutline = true
-                background = GradientDrawable().apply { cornerRadius = dpf(12f); setColor(cardC) }
-            }
-            col.addView(cur)
-        }
-        fun footer(t: String) = col.addView(TextView(this).apply { text = t; textSize = 13f; setTextColor(sub); typeface = font; setPadding(dp(16), dp(6), dp(16), 0) })
-        fun sep(indent: Int) { if (cur.childCount > 0) cur.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, maxOf(1, dp(1) / 2)).apply { leftMargin = indent }) }
-        fun icon(r: LinearLayout, g: String?, c: Int) {
-            if (g == null) return
-            r.addView(GlyphBox(this, g, c), LinearLayout.LayoutParams(dp(29), dp(29)).apply { rightMargin = dp(14) })
-        }
-        fun row(t: String, value: String = "", color: Int = ink, glyph: String? = null, gc: Int = 0, chevron: Boolean = false, act: () -> Unit) {
-            sep(if (glyph != null) dp(59) else dp(16))
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(10)); minimumHeight = dp(46); background = pressBg(); setOnClickListener { act() } }
-            icon(r, glyph, gc)
-            r.addView(TextView(this).apply { text = t; textSize = 17f; setTextColor(color); typeface = font }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (value.isNotEmpty()) r.addView(TextView(this).apply { text = value; textSize = 17f; setTextColor(sub); typeface = font })
-            if (chevron) r.addView(TextView(this).apply { text = "›"; textSize = 22f; setTextColor(sub); setPadding(dp(8), 0, 0, dp(2)) })
-            cur.addView(r)
-        }
-        fun switch(t: String, on: Boolean, glyph: String? = null, gc: Int = 0, act: (Boolean) -> Unit) {
-            sep(if (glyph != null) dp(59) else dp(16))
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)); minimumHeight = dp(46); setOnClickListener { act(!on) } }
-            icon(r, glyph, gc)
-            r.addView(TextView(this).apply { text = t; textSize = 17f; setTextColor(ink); typeface = font }, LinearLayout.LayoutParams(0, -2, 1f))
-            r.addView(object : View(this) {
-                val p = Paint(Paint.ANTI_ALIAS_FLAG)
-                override fun onDraw(c: Canvas) {
-                    val w = width.toFloat(); val h = height.toFloat()
-                    p.color = if (on) Color.parseColor("#34C759") else (if (isLight) Color.parseColor("#E9E9EA") else Color.parseColor("#39393D"))
-                    c.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, p)
-                    p.color = Color.WHITE; p.setShadowLayer(dpf(2f), 0f, dpf(1f), Color.argb(50, 0, 0, 0))
-                    c.drawCircle(if (on) w - h / 2 else h / 2, h / 2, h / 2 - dpf(2f), p); p.clearShadowLayer()
-                }
-            }.apply { setLayerType(View.LAYER_TYPE_SOFTWARE, null) }, LinearLayout.LayoutParams(dp(51), dp(31)))
-            cur.addView(r)
-        }
-        fun segment(items: List<String>, sel: Int, act: (Int) -> Unit) {
-            sep(dp(16))
-            val t = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; setPadding(dp(2), dp(2), dp(2), dp(2))
-                background = GradientDrawable().apply { cornerRadius = dpf(9f); setColor(if (isLight) Color.parseColor("#EEEEEF") else Color.parseColor("#2C2C2E")) }
-            }
-            items.forEachIndexed { i, s ->
-                t.addView(TextView(this).apply {
-                    text = s; textSize = 13f; gravity = Gravity.CENTER; setTextColor(ink); maxLines = 1
-                    typeface = Typeface.create(font, if (i == sel) Typeface.BOLD else Typeface.NORMAL)
-                    setPadding(dp(4), dp(7), dp(4), dp(7))
-                    background = if (i == sel) GradientDrawable().apply { cornerRadius = dpf(7f); setColor(if (isLight) Color.WHITE else Color.parseColor("#636366")) } else null
-                    setOnClickListener { act(i) }
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-            cur.addView(t, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(10), dp(12), dp(10)) })
-        }
-
-        group("外観")
-        segment(listOf("ライト", "ダーク", "自動"), when (prefs.getInt("theme", 2)) { 1 -> 0; 0 -> 1; else -> 2 }) {
-            prefs.edit().putInt("theme", when (it) { 0 -> 1; 1 -> 0; else -> 2 }).apply(); applyTheme(); rebuild()
-        }
-        footer("自動は、日の出から日の入りまでライトになります。")
-
-        group("壁紙")
-        segment(Glass.PRESET_NAMES, if (prefs.getString("wall_uri", null) != null) -1 else prefs.getInt("wall_preset", 0)) {
-            prefs.edit().putInt("wall_preset", it).remove("wall_uri").apply(); applyTheme(); rebuild()
-        }
-        row("写真から選ぶ…", color = blue, glyph = "photo", gc = Color.parseColor("#34AADC")) {
-            d.dismiss()
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 41)
-        }
-
-        group("ガラス")
-        segment(Glass.LEVEL_NAMES, prefs.getInt("glass", 1)) { prefs.edit().putInt("glass", it).apply(); applyTheme(); rebuild() }
-        footer("ドック・フォルダ・メニューなどのすりガラスの透け具合です。")
-
-        group("ウィジェット")
-        switch("ホーム画面のウィジェット", homeWidgets, "grid", blue) { homeWidgets = it; prefs.edit().putBoolean("home_widgets", it).apply(); buildAll(); rebuild() }
-        segment(listOf("標準", "ガラス"), if (widgetGlass) 1 else 0) { widgetGlass = it == 1; prefs.edit().putBoolean("widget_glass", widgetGlass).apply(); buildAll(); rebuild() }
-        switch("カレンダーの予定を表示", calEvents, "calendar", Color.parseColor("#FF3B30")) {
-            calEvents = it; prefs.edit().putBoolean("cal_events", it).apply()
-            if (it && checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), 7)
-            loadEvents(); rebuild()
-        }
-        footer("天気は前橋市の予報です（Open-Meteo）。")
-
-        group("ホーム画面")
-        switch("iPhone風のステータスバー", iosBar, "sun", Color.parseColor("#5856D6")) {
-            iosBar = it; prefs.edit().putBoolean("ios_bar", it).apply(); setupWindow(); rebuild()
-        }
-        switch("App の名前を表示", showLabels, "pencil", Color.parseColor("#8E8E93")) { showLabels = it; prefs.edit().putBoolean("labels", it).apply(); buildAll(); rebuild() }
-        switch("通知の数（バッジ）", showBadges, "bell", Color.parseColor("#FF3B30")) {
-            showBadges = it; prefs.edit().putBoolean("badges", it).apply()
-            if (it && !Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty().contains(packageName))
-                safeStart(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
-            buildAll(); rebuild()
-        }
-        row("取り除いたAppを戻す", value = if (hidden.isEmpty()) "なし" else "${hidden.size}", glyph = "plus", gc = Color.parseColor("#34C759")) {
-            hidden.clear(); saveLayout(); restoreLayout(); buildAll(); rebuild()
-        }
-        row("ホーム画面のレイアウトをリセット", color = Color.parseColor("#FF3B30")) {
-            d.dismiss()
-            iosAlert("ホーム画面のレイアウトをリセットしますか？", "並び順・フォルダ・ドックが最初の状態に戻ります。",
-                listOf(Triple("リセット", 2) {
-                    prefs.edit().remove("order").remove("dock").remove("hidden").remove("folders").putBoolean("home_widgets", true).apply()
-                    homeWidgets = true
-                    restoreLayout(); buildAll()
-                }, Triple("キャンセル", 1) {}))
-        }
-        footer("アイコンを長押しするとメニュー、そのまま動かすと並べ替えです。アイコンを別のアイコンに重ねるとフォルダになります。画面のいちばん上から下へなぞると通知（右寄りはクイック設定）が開きます。")
-
-        group("情報")
-        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
-        row("バージョン", value = ver, glyph = "info", gc = Color.parseColor("#8E8E93")) {}
-        row("ソフトウェア・アップデート", glyph = "gear", gc = Color.parseColor("#8E8E93"), chevron = true) {
-            safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/shinichitakebuchi-netizen/kooky-hut/releases/latest")))
-        }
-        row("通知へのアクセス", glyph = "bell", gc = Color.parseColor("#FF9500"), chevron = true) { safeStart(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
-        row("ホームアプリの選択", glyph = "grid", gc = blue, chevron = true) { safeStart(Intent(Settings.ACTION_HOME_SETTINGS)) }
-        footer("Hut は Inter（SIL Open Font License 1.1）を使っています。")
-
-        d.setContentView(sc)
-        d.window?.apply {
-            statusBarColor = bg; navigationBarColor = bg
-            @Suppress("DEPRECATION")
-            decorView.systemUiVisibility = if (isLight) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
-            setWindowAnimations(android.R.style.Animation_InputMethod)
-        }
-        d.show()
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 41 && resultCode == RESULT_OK) {
-            val u = data?.data ?: return
-            try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: Exception) {}
-            prefs.edit().putString("wall_uri", u.toString()).apply()
-            applyTheme()
         }
     }
 }
