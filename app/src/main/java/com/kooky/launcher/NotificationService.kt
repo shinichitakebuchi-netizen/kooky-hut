@@ -51,6 +51,7 @@ class NotificationService : NotificationListenerService() {
         // ダイナミックアイランド用：新しく届いた通知／動いている時計（タイマー・通話など）が変わった
         var islandArrive: ((StatusBarNotification) -> Unit)? = null
         var islandChange: (() -> Unit)? = null
+        var lockChange: (() -> Unit)? = null
         @Volatile var live: List<Live> = emptyList()
         @Volatile var connected = false
         // 通知ごとの最後に届いた時刻（同じ通知の中身だけの更新を見分ける）
@@ -185,6 +186,7 @@ class NotificationService : NotificationListenerService() {
             }.sortedBy { if (it.call) 0 else if (it.nav) 1 else if (it.chrono) 2 else 3 }
             onChange?.invoke()
             islandChange?.invoke()
+            lockChange?.invoke()
         } catch (e: Exception) {}
     }
 }

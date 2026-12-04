@@ -45,6 +45,17 @@
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
+            android:name=".LockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.kooky.hut.lock"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:theme="@style/HutTheme"
+            tools:targetApi="27" />
+
+        <activity
             android:name=".PinShortcutActivity"
             android:exported="true"
             android:excludeFromRecents="true"

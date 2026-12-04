@@ -259,6 +259,7 @@ class SettingsActivity : Activity() {
         row("画面表示と明るさ", glyph = "sun", gc = blue, chevron = true) { push("画面表示と明るさ", buildAppearance()) }
         row("ホーム画面とApp ライブラリ", glyph = "grid", gc = Color.parseColor("#5856D6"), chevron = true) { push("ホーム画面とApp ライブラリ", buildHome()) }
         row("ウィジェット", glyph = "calendar", gc = Color.parseColor("#FF9500"), chevron = true) { push("ウィジェット", buildWidgets()) }
+        row("ロック画面", value = if (prefs.getBoolean("lk_on", false)) "オン" else "オフ", glyph = "photo", gc = Color.parseColor("#5856D6"), chevron = true) { push("ロック画面", buildLock()) }
         row("ダイナミックアイランド", value = if (IslandService.running && prefs.getBoolean("island_on", true)) "オン" else "オフ", glyph = "sun", gc = Color.BLACK, chevron = true) { push("ダイナミックアイランド", buildIsland()) }
         row("通知", glyph = "bell", gc = red, chevron = true) { push("通知", buildNotify()) }
 
@@ -269,7 +270,7 @@ class SettingsActivity : Activity() {
 
     private fun pageFor(t: String): View? = when (t) {
         "壁紙" -> buildWallpaper(); "画面表示と明るさ" -> buildAppearance(); "ホーム画面とApp ライブラリ" -> buildHome()
-        "ウィジェット" -> buildWidgets(); "通知" -> buildNotify(); "ダイナミックアイランド" -> buildIsland(); "一般" -> buildGeneral(); "情報" -> buildInfo(); else -> null
+        "ウィジェット" -> buildWidgets(); "通知" -> buildNotify(); "ロック画面" -> buildLock(); "ダイナミックアイランド" -> buildIsland(); "一般" -> buildGeneral(); "情報" -> buildInfo(); else -> null
     }
 
     // ---------- 壁紙 ----------
@@ -377,6 +378,21 @@ class SettingsActivity : Activity() {
         group(p, "天気")
         row("場所", value = "前橋市") {}
         footer(p, "天気は Open-Meteo の予報です。ウィジェットの追加は、ホーム画面の何もないところを長押し →「編集」→「ウィジェットを追加」。")
+        return p.scroll
+    }
+
+    // ---------- ロック画面 ----------
+    private fun buildLock(): View {
+        val p = page("ロック画面", "設定")
+        group(p)
+        switch("iPhone風のロック画面", prefs.getBoolean("lk_on", false)) { prefs.edit().putBoolean("lk_on", it).apply(); refresh() }
+        row("ロック画面を編集", color = blue) { startActivity(Intent(this, LockActivity::class.java).putExtra(LockActivity.EXTRA_EDIT, true)) }
+        footer(p, "画面が点いたときに、Android のロック画面の上に iPhone 風のロック画面を重ねて出します。上にはらうと、いつもの指紋・PIN のロック解除に進みます（安全のしくみはそのまま）。指紋でロックを外したときは、そのまま閉じます。")
+        footer(p, "使うには「ダイナミックアイランド」の「ユーザー補助で許可」がオンになっている必要があります（ロック画面を出すきっかけに使います）。")
+        group(p, "ロック画面でできること")
+        row("長押し", value = "カスタマイズ") {}
+        row("上にはらう", value = "ロックを開ける") {}
+        row("左下・右下を長押し", value = "ライト・カメラ") {}
         return p.scroll
     }
 

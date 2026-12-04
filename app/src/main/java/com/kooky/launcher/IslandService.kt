@@ -107,6 +107,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(rx, f, Context.RECEIVER_EXPORTED) else registerReceiver(rx, f)
         main.postDelayed({ ready = true }, 1500)
@@ -153,6 +154,13 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private val rx = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             when (i?.action) {
+                // 画面が消えたら、次に点いたときのために iPhone 風のロック画面を用意しておく
+                Intent.ACTION_SCREEN_OFF -> if (prefs.getBoolean("lk_on", false)) {
+                    val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                    if (am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                        try { startActivity(Intent(this@IslandService, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)) } catch (e: Exception) {}
+                    }
+                }
                 Intent.ACTION_BATTERY_CHANGED -> {
                     val lv = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0); val sc = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
                     battery = lv * 100 / maxOf(1, sc)
