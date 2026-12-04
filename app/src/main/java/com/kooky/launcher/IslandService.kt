@@ -265,7 +265,11 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             }
         } catch (e: Exception) {}
         val sh = resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) resources.getDimensionPixelSize(it) else d(28f).toInt() }
-        val h = if (r != null && r.width() < w / 2) RectF(r) else RectF(w / 2f - d(5f), sh / 2f - d(5f), w / 2f + d(5f), sh / 2f + d(5f))
+        // Galaxy は穴より大きな四角を返すので、真ん中だけ使い、大きさは実際の穴くらいにする
+        val cx = if (r != null && r.width() < w / 2) r.exactCenterX() else w / 2f
+        val cy = if (r != null && r.width() < w / 2) r.exactCenterY().coerceAtMost(sh.toFloat()) else sh / 2f
+        val hr = d(6f)
+        val h = RectF(cx - hr, cy - hr, cx + hr, cy + hr)
         hole = h
         return h
     }
@@ -274,9 +278,10 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val h = holeRect()
         val sc = prefs.getInt("island_scale", 100) / 100f
         val cx = h.centerX() + d(prefs.getInt("island_dx", 0).toFloat()); val cy = h.centerY() + d(prefs.getInt("island_dy", 0).toFloat())
-        val hh = maxOf(maxOf(h.width(), h.height()) + d(14f), d(30f)) * sc
-        val ww = hh * 3.3f
-        val top = maxOf(cy - hh / 2, d(2f))
+        // iPhone と同じ比率（高さ:幅 = 1:3.4）。高さはカメラの穴より少し大きいくらい
+        val hh = d(34f) * sc
+        val ww = hh * 3.4f
+        val top = maxOf(cy - hh / 2, d(4f))
         return RectF(cx - ww / 2, top, cx + ww / 2, top + hh)
     }
     private fun compactRect(side: Float): RectF { val r = idleRect(); val e = r.height() * side; return RectF(r.left - e, r.top, r.right + e, r.bottom) }
@@ -310,7 +315,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private fun setWindow(big: Boolean, touchable: Boolean) {
         val p = lp ?: return
         bigWindow = big
-        val r = if (big) RectF(0f, 0f, screenW().toFloat(), mediaRect().bottom + d(16f)) else compactRect(2.4f).apply { inset(-d(8f), 0f); top = 0f; bottom += d(8f) }
+        val r = if (big) RectF(0f, 0f, screenW().toFloat(), mediaRect().bottom + d(16f)) else compactRect(2.1f).apply { inset(-d(8f), 0f); top = 0f; bottom += d(8f) }
         p.x = r.left.toInt(); p.y = 0; p.width = r.width().toInt().coerceAtLeast(1); p.height = r.height().toInt().coerceAtLeast(1)
         p.flags = if (touchable) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         try { view?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, p) } } catch (e: Exception) {}
@@ -348,7 +353,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         mode = m; compactKind = kind
         val target = when (m) {
             Mode.MEDIA -> mediaRect(); Mode.BANNER -> bannerRect()
-            Mode.COMPACT -> compactRect(if (kind == "charge" || kind == "ringer") 2.2f else if (kind == "live") 1.7f else 1.25f)
+            Mode.COMPACT -> compactRect(when (kind) { "charge" -> 1.9f; "ringer" -> 1.7f; "live" -> 1.3f; else -> 0.85f })
             else -> idleRect()
         }
         val big = m == Mode.MEDIA || m == Mode.BANNER
@@ -473,19 +478,19 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         }
 
         private fun drawCompact(c: Canvas, r: RectF, a: Int) {
-            val h = r.height(); val s = h * 0.64f
-            val lx = r.left + (h - s) / 2 + h * 0.08f; val cy = r.centerY()
+            val h = r.height(); val s = h * 0.66f
+            val lx = r.left + (h - s) / 2 + h * 0.12f; val cy = r.centerY()
             when (contentKind) {
                 "music" -> {
                     roundBitmap(c, mArt, RectF(lx, cy - s / 2, lx + s, cy + s / 2), s * 0.26f, a)
-                    bars(c, r.right - h * 0.55f, cy, h * 0.42f, artColor, a)
+                    bars(c, r.right - h * 0.62f, cy, h * 0.46f, artColor, a)
                 }
                 "live" -> {
                     val lv = liveNow() ?: return
                     roundBitmap(c, appIcon(lv.pkg), RectF(lx, cy - s / 2, lx + s, cy + s / 2), s / 2, a)
                     val ms = if (lv.countDown) lv.base - System.currentTimeMillis() else System.currentTimeMillis() - lv.base
                     val col = if (lv.call) Color.parseColor("#30D158") else Color.parseColor("#FF9F0A")
-                    text(c, fmt(ms), r.right - h * 0.42f, cy + h * 0.15f, h * 0.42f, col, a, bold = true, align = Paint.Align.RIGHT)
+                    text(c, fmt(ms), r.right - h * 0.45f, cy + h * 0.15f, h * 0.42f, col, a, bold = true, align = Paint.Align.RIGHT)
                 }
                 "charge" -> {
                     val g = Color.parseColor("#30D158")
