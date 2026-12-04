@@ -185,6 +185,12 @@ class MainActivity : Activity() {
         home.addView(blurLayer, FrameLayout.LayoutParams(-1, -1))
         pager = Pager(this)
         home.addView(pager, FrameLayout.LayoutParams(-1, -1))
+        // ホーム画面では、画面の左右の端からはらっても「戻る」が出ないようにする（ページ送りを優先）
+        // ホームアプリは高さの制限（200dp）を受けないので、上から下まで全部に効く
+        if (Build.VERSION.SDK_INT >= 29) home.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+            val w = r - l; val h = b - t; val e = dp(48)
+            v.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, e, h), android.graphics.Rect(w - e, 0, w, h))
+        }
         dockView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
         home.addView(dockView)
         pill = PillView(this).apply { font = this@MainActivity.font; setOnClickListener { if (!editMode) openSpotlight() } }
