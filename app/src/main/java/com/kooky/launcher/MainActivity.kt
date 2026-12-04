@@ -192,7 +192,7 @@ class MainActivity : Activity() {
         editBtn = glassButton("編集") { showEditMenu() }
         doneBtn = glassButton("完了") { setEdit(false) }
         home.addView(editBtn); home.addView(doneBtn)
-        statusBar = StatusBarView(this).apply { font = this@MainActivity.font }
+        statusBar = StatusBarView(this).apply { font = this@MainActivity.font; showPct = prefs.getBoolean("bar_pct", false) }
         root.addView(statusBar)
         setContentView(root)
         setupWindow()
@@ -243,6 +243,7 @@ class MainActivity : Activity() {
         widgetGlass = prefs.getBoolean("widget_glass", false)
         calEvents = prefs.getBoolean("cal_events", false)
         iconShine = prefs.getBoolean("icon_shine", true)
+        if (::statusBar.isInitialized) statusBar.showPct = prefs.getBoolean("bar_pct", false)
         isLight = ThemeClock.isLight(this, prefs.getInt("theme", 2))
     }
 

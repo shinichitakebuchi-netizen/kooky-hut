@@ -24,6 +24,8 @@ class StatusBarView(context: Context) : View(context) {
     var charging = false
         set(v) { field = v; invalidate() }
     var font: Typeface = Typeface.DEFAULT_BOLD
+    var showPct = false          // 電池の中に残量の数字（iOS の「バッテリー残量（%）」）
+        set(v) { field = v; invalidate() }
 
     private var signal = -1     // 0〜4、-1=電波なし
     private var wifi = -1       // 0〜2（弧の数-1）、-1=Wi-Fiなし
@@ -70,6 +72,28 @@ class StatusBarView(context: Context) : View(context) {
 
         // 右：電池
         var x = w - w * 0.075f
+        if (showPct) {
+            // 数字入り：電池全体を塗り、数字の形にくり抜く
+            val bw = 27f * d; val bh = 13f * d
+            val br = RectF(x - bw, cy - bh / 2, x - 2.2f * d, cy + bh / 2)
+            val col = when { charging -> Color.parseColor("#34C759"); battery <= 20 -> Color.parseColor("#FF3B30"); else -> ink }
+            val layer = c.saveLayer(br.left - d, br.top - d, x + d, br.bottom + d, null)
+            p.style = Paint.Style.FILL
+            p.color = ink; p.alpha = 90
+            c.drawRoundRect(br, 4f * d, 4f * d, p)
+            c.drawRoundRect(x - 1.6f * d, cy - 2.4f * d, x, cy + 2.4f * d, 1f * d, 1f * d, p)
+            p.color = col; p.alpha = 255
+            c.save(); c.clipRect(br.left, br.top, br.left + br.width() * battery / 100f, br.bottom)
+            c.drawRoundRect(br, 4f * d, 4f * d, p); c.restore()
+            p.textSize = 10.5f * d; p.textAlign = Paint.Align.CENTER; p.typeface = Typeface.create(font, Typeface.BOLD)
+            p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT)
+            c.drawText("$battery", br.centerX(), cy - (p.descent() + p.ascent()) / 2, p)
+            p.xfermode = null
+            c.restoreToCount(layer)
+            x = br.left - 6f * d
+            drawLeft(c, x, cy, ink)
+            return
+        }
         val bw = 25f * d; val bh = 12f * d
         val br = RectF(x - bw, cy - bh / 2, x - 2.2f * d, cy + bh / 2)
         p.style = Paint.Style.STROKE; p.strokeWidth = 1f * d; p.color = ink; p.alpha = 100
@@ -88,6 +112,12 @@ class StatusBarView(context: Context) : View(context) {
             c.drawPath(path, p)
         }
         x = br.left - 6f * d
+        drawLeft(c, x, cy, ink)
+    }
+
+    // 電池の左：Wi-Fi と電波
+    private fun drawLeft(c: Canvas, x0: Float, cy: Float, ink: Int) {
+        var x = x0
 
         // Wi-Fi（扇形が3つ）
         if (wifi >= 0) {

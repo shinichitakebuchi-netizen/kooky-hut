@@ -329,6 +329,7 @@ class SettingsActivity : Activity() {
         footer(p, "ドック・フォルダ・メニューなどの、すりガラスの透け具合です。")
         group(p, "ステータスバー")
         switch("iPhone風のステータスバー", prefs.getBoolean("ios_bar", true)) { prefs.edit().putBoolean("ios_bar", it).apply(); bump(); refresh() }
+        switch("バッテリー残量（%）", prefs.getBoolean("bar_pct", false)) { prefs.edit().putBoolean("bar_pct", it).apply(); bump(); refresh() }
         footer(p, "オンにすると、Android のステータスバーの代わりに時刻・電波・Wi-Fi・電池を描きます。画面のいちばん上から下へなぞると通知（右寄りはクイック設定）が開きます。")
         return p.scroll
     }
