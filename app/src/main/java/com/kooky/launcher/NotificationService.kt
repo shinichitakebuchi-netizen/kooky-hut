@@ -17,6 +17,9 @@ class NotificationService : NotificationListenerService() {
         val intent: PendingIntent?
     )
 
+    // 時間が進む通知（タイマー・ストップウォッチ・通話など）
+    data class Live(val pkg: String, val title: String, val base: Long, val countDown: Boolean, val call: Boolean, val intent: PendingIntent?)
+
     companion object {
         // 今通知が出ているアプリのパッケージ名の集合（丸ごと差し替えるので、読む側で壊れない）
         @Volatile var activePackages: Set<String> = emptySet()
@@ -39,13 +42,20 @@ class NotificationService : NotificationListenerService() {
         var onChange: (() -> Unit)? = null
         // 新しい通知が届いたとき（四季のカラクリ用）
         var onArrive: (() -> Unit)? = null
+        // ダイナミックアイランド用：新しく届いた通知／動いている時計（タイマー・通話など）が変わった
+        var islandArrive: ((StatusBarNotification) -> Unit)? = null
+        var islandChange: (() -> Unit)? = null
+        @Volatile var live: List<Live> = emptyList()
+        @Volatile var connected = false
         // 通知ごとの最後に届いた時刻（同じ通知の中身だけの更新を見分ける）
         private val lastPost = HashMap<String, Long>()
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connected = true
         refresh()
+        islandChange?.invoke()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -57,7 +67,7 @@ class NotificationService : NotificationListenerService() {
         val prev = lastPost[sbn.key]
         lastPost[sbn.key] = sbn.postTime
         val alertOnce = n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0
-        if (prev == null || (prev != sbn.postTime && !alertOnce)) onArrive?.invoke()
+        if (prev == null || (prev != sbn.postTime && !alertOnce)) { onArrive?.invoke(); islandArrive?.invoke(sbn) }
     }
 
     // 掲示板に流す通知かどうか（refresh と同じ条件）
@@ -147,7 +157,17 @@ class NotificationService : NotificationListenerService() {
                 latest[sbn.packageName] = Item(sbn.packageName, app, title, text, sbn.postTime, n.contentIntent)
             }
             items = latest.values.sortedByDescending { it.time }
+            // 時間が進む通知
+            live = list.mapNotNull { sbn ->
+                val n = sbn.notification ?: return@mapNotNull null
+                val ex = n.extras ?: return@mapNotNull null
+                if (!sbn.isOngoing || !ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) return@mapNotNull null
+                val cd = ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
+                Live(sbn.packageName, ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "", n.`when`, cd,
+                    n.category == Notification.CATEGORY_CALL, n.contentIntent)
+            }
             onChange?.invoke()
+            islandChange?.invoke()
         } catch (e: Exception) {}
     }
 }

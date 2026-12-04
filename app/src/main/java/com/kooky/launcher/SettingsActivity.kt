@@ -259,6 +259,7 @@ class SettingsActivity : Activity() {
         row("画面表示と明るさ", glyph = "sun", gc = blue, chevron = true) { push("画面表示と明るさ", buildAppearance()) }
         row("ホーム画面とApp ライブラリ", glyph = "grid", gc = Color.parseColor("#5856D6"), chevron = true) { push("ホーム画面とApp ライブラリ", buildHome()) }
         row("ウィジェット", glyph = "calendar", gc = Color.parseColor("#FF9500"), chevron = true) { push("ウィジェット", buildWidgets()) }
+        row("ダイナミックアイランド", value = if (IslandService.running && prefs.getBoolean("island_on", true)) "オン" else "オフ", glyph = "sun", gc = Color.BLACK, chevron = true) { push("ダイナミックアイランド", buildIsland()) }
         row("通知", glyph = "bell", gc = red, chevron = true) { push("通知", buildNotify()) }
 
         group(p)
@@ -268,7 +269,7 @@ class SettingsActivity : Activity() {
 
     private fun pageFor(t: String): View? = when (t) {
         "壁紙" -> buildWallpaper(); "画面表示と明るさ" -> buildAppearance(); "ホーム画面とApp ライブラリ" -> buildHome()
-        "ウィジェット" -> buildWidgets(); "通知" -> buildNotify(); "一般" -> buildGeneral(); "情報" -> buildInfo(); else -> null
+        "ウィジェット" -> buildWidgets(); "通知" -> buildNotify(); "ダイナミックアイランド" -> buildIsland(); "一般" -> buildGeneral(); "情報" -> buildInfo(); else -> null
     }
 
     // ---------- 壁紙 ----------
@@ -375,6 +376,56 @@ class SettingsActivity : Activity() {
         group(p, "天気")
         row("場所", value = "前橋市") {}
         footer(p, "天気は Open-Meteo の予報です。ウィジェットの追加は、ホーム画面の何もないところを長押し →「編集」→「ウィジェットを追加」。")
+        return p.scroll
+    }
+
+    // ---------- ダイナミックアイランド ----------
+    private fun stepper(t: String, value: String, minus: () -> Unit, plus: () -> Unit) {
+        sep(dp(16))
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(8), dp(12), dp(8)); minimumHeight = dp(46) }
+        r.addView(TextView(this).apply { text = t; textSize = 17f; setTextColor(ink); typeface = font }, LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(TextView(this).apply { text = value; textSize = 15f; setTextColor(sub); typeface = font; setPadding(0, 0, dp(10), 0) })
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply { cornerRadius = dpf(8f); setColor(if (isLight) Color.parseColor("#EEEEEF") else Color.parseColor("#2C2C2E")) }
+        }
+        fun b(label: String, act: () -> Unit) = TextView(this).apply {
+            text = label; textSize = 20f; gravity = Gravity.CENTER; setTextColor(ink); background = pressBg(); setOnClickListener { act() }
+        }
+        box.addView(b("−", minus), LinearLayout.LayoutParams(dp(46), dp(32)))
+        box.addView(View(this).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(maxOf(1, dp(1) / 2), dp(18)).apply { gravity = Gravity.CENTER_VERTICAL })
+        box.addView(b("＋", plus), LinearLayout.LayoutParams(dp(46), dp(32)))
+        r.addView(box)
+        cur?.addView(r)
+    }
+
+    private fun buildIsland(): View {
+        val p = page("ダイナミックアイランド", "設定")
+        val running = IslandService.running
+        group(p)
+        row("ユーザー補助で許可", value = if (running) "オン" else "オフ", chevron = true) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        footer(p, if (running) "インカメラのまわりに表示しています。ほかのアプリの上にも出ます。"
+            else "「ユーザー補助」→「インストール済みアプリ」→「Hut ダイナミックアイランド」をオンにしてください。オンにできないときは、設定の「アプリ」→「Hut」→ 右上の︙ →「制限付き設定を許可」を先に押してください。")
+        group(p)
+        switch("ダイナミックアイランドを使う", prefs.getBoolean("island_on", true)) { prefs.edit().putBoolean("island_on", it).apply(); refresh() }
+        switch("何もないときも表示", prefs.getBoolean("island_idle", true)) { prefs.edit().putBoolean("island_idle", it).apply(); refresh() }
+        footer(p, "オフにすると、音楽や通知があるときだけ出てきます。")
+        group(p, "表示するもの")
+        switch("再生中の音楽", prefs.getBoolean("island_music", true)) { prefs.edit().putBoolean("island_music", it).apply(); refresh() }
+        switch("タイマー・ストップウォッチ・通話", prefs.getBoolean("island_live", true)) { prefs.edit().putBoolean("island_live", it).apply(); refresh() }
+        switch("通知", prefs.getBoolean("island_notif", true)) { prefs.edit().putBoolean("island_notif", it).apply(); refresh() }
+        switch("充電の開始", prefs.getBoolean("island_charge", true)) { prefs.edit().putBoolean("island_charge", it).apply(); refresh() }
+        switch("サイレントの切り替え", prefs.getBoolean("island_ringer", true)) { prefs.edit().putBoolean("island_ringer", it).apply(); refresh() }
+        footer(p, "音楽・タイマー・通知を出すには「通知へのアクセス」も必要です。通知が二重に出るときは、Galaxy の設定の「通知」→「通知のポップアップ表示」をオフにすると iPhone に近くなります。")
+        group(p, "位置と大きさ（カメラに合わせる）")
+        val dx = prefs.getInt("island_dx", 0); val dy = prefs.getInt("island_dy", 0); val sc = prefs.getInt("island_scale", 100)
+        stepper("左右", "${if (dx > 0) "+" else ""}$dx", { prefs.edit().putInt("island_dx", dx - 1).apply(); refresh() }, { prefs.edit().putInt("island_dx", dx + 1).apply(); refresh() })
+        stepper("上下", "${if (dy > 0) "+" else ""}$dy", { prefs.edit().putInt("island_dy", dy - 1).apply(); refresh() }, { prefs.edit().putInt("island_dy", dy + 1).apply(); refresh() })
+        stepper("大きさ", "$sc%", { prefs.edit().putInt("island_scale", (sc - 5).coerceAtLeast(70)).apply(); refresh() }, { prefs.edit().putInt("island_scale", (sc + 5).coerceAtMost(160)).apply(); refresh() })
+        row("位置と大きさを元に戻す", color = blue) { prefs.edit().remove("island_dx").remove("island_dy").remove("island_scale").apply(); refresh() }
+        footer(p, "カメラの穴の位置は自動で調べています。ずれて見えるときだけ調整してください。")
         return p.scroll
     }
 

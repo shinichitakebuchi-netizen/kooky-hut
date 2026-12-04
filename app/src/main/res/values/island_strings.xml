@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="island_desc">インカメラのまわりに、iPhone のダイナミックアイランドのような表示（音楽・タイマー・通話・充電・サイレント・通知）を出します。ほかのアプリの上に重ねて表示するためだけに使い、画面の中身は読み取りません。</string>
+</resources>
