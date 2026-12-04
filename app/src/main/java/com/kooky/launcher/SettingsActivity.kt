@@ -476,6 +476,7 @@ class SettingsActivity : Activity() {
         val p = page("一般", "設定")
         group(p)
         row("情報", chevron = true) { push("情報", buildInfo()) }
+        row("前回のエラー", value = if (prefs.getString("last_crash", null) == null) "なし" else "あり", chevron = true) { showCrash(true) }
         row("ソフトウェア・アップデート", chevron = true) {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/shinichitakebuchi-netizen/kooky-hut/releases/latest")))
         }
@@ -516,8 +517,25 @@ class SettingsActivity : Activity() {
         bump(); refresh()
     }
 
+    // 前回落ちたときの内容を見せる（コピーして送ってもらえるように）
+    private fun showCrash(force: Boolean) {
+        val c = prefs.getString("last_crash", null) ?: run { if (force) Toast.makeText(this, "記録はありません", Toast.LENGTH_SHORT).show(); return }
+        if (!force && prefs.getBoolean("crash_seen", true)) return
+        prefs.edit().putBoolean("crash_seen", true).apply()
+        val tv = TextView(this).apply { text = c; textSize = 11f; setTextIsSelectable(true); setPadding(dp(18), dp(8), dp(18), dp(8)); setTextColor(ink) }
+        android.app.AlertDialog.Builder(this, if (isLight) R.style.WaDialog_Light else R.style.WaDialog)
+            .setTitle("前回、Hut が止まりました")
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("コピー") { _, _ ->
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Hut error", c))
+                Toast.makeText(this, "コピーしました", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("閉じる", null).show()
+    }
+
     override fun onResume() {
         super.onResume()
+        showCrash(false)
         if (stack.isNotEmpty()) refresh()   // 通知へのアクセスなどから戻ったとき
     }
 }

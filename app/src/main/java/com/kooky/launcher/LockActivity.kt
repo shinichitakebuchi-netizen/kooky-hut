@@ -116,9 +116,16 @@ class LockActivity : Activity() {
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN
         }
-        build()
-        if (intent?.getBooleanExtra(EXTRA_EDIT, false) == true) main.post { enterEdit() }
+        // 何かあっても閉じ込めない：作るのに失敗したら記録して閉じる
+        try { build() } catch (e: Throwable) { fail(e); return }
+        if (intent?.getBooleanExtra(EXTRA_EDIT, false) == true) main.post { try { enterEdit() } catch (e: Throwable) { fail(e) } }
         findTorch()
+    }
+
+    private fun fail(e: Throwable) {
+        HutApp.record(this, e)
+        prefs.edit().putBoolean("lk_on", false).apply()
+        finish()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -132,9 +139,12 @@ class LockActivity : Activity() {
         val f = IntentFilter().apply { addAction(Intent.ACTION_TIME_TICK); addAction(Intent.ACTION_TIME_CHANGED); addAction(Intent.ACTION_BATTERY_CHANGED); addAction(Intent.ACTION_USER_PRESENT) }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(rx, f, Context.RECEIVER_EXPORTED) else registerReceiver(rx, f)
         NotificationService.lockChange = { runOnUiThread { refreshNotifs() } }
-        Weather.load(this) { refreshAll() }
-        content.translationY = 0f; content.alpha = 1f
-        refreshAll()
+        if (!::content.isInitialized) return
+        try {
+            Weather.load(this) { try { refreshAll() } catch (e: Throwable) { fail(e) } }
+            content.translationY = 0f; content.alpha = 1f
+            refreshAll()
+        } catch (e: Throwable) { fail(e) }
     }
 
     override fun onPause() {
