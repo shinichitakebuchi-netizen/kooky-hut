@@ -329,6 +329,8 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val top = maxOf(cy - hh / 2, d(4f))
         return RectF(cx - ww / 2, top, cx + ww / 2, top + hh)
     }
+    // 充電をつないだときは、iPhone と同じく画面の端近くまで横に伸ばす（端から 12dp）
+    private fun chargeRect(): RectF { val r = idleRect(); return RectF(d(12f), r.top, screenW() - d(12f), r.bottom) }
     // 横に広がるのは、画面幅の 6 割まで（iPhone の充電表示なども、画面の端までは伸びない）
     private fun compactRect(side: Float): RectF {
         val r = idleRect()
@@ -458,7 +460,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         mode = m; shownId = id
         val target = when (m) {
             Mode.MEDIA -> mediaRect(); Mode.BANNER -> bannerRect(); Mode.LIVEX -> liveRect(openAct?.live)
-            Mode.COMPACT -> compactRect(sideFor(if (temp != null) temp!!.kind else p?.kind ?: ""))
+            Mode.COMPACT -> if (temp?.kind == "charge") chargeRect() else compactRect(sideFor(if (temp != null) temp!!.kind else p?.kind ?: ""))
             else -> idleRect()
         }
         val big = m == Mode.MEDIA || m == Mode.BANNER || m == Mode.LIVEX
