@@ -110,7 +110,6 @@ class LockActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
-            window.insetsController?.hide(WindowInsets.Type.statusBars())
         } else {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
@@ -118,6 +117,8 @@ class LockActivity : Activity() {
         }
         // 何かあっても閉じ込めない：作るのに失敗したら記録して閉じる
         try { build() } catch (e: Throwable) { fail(e); return }
+        // Android のステータスバーを隠すのは、画面ができてから（先にやると落ちる）
+        if (Build.VERSION.SDK_INT >= 30) try { window.insetsController?.hide(WindowInsets.Type.statusBars()) } catch (e: Throwable) {}
         if (intent?.getBooleanExtra(EXTRA_EDIT, false) == true) main.post { try { enterEdit() } catch (e: Throwable) { fail(e) } }
         findTorch()
     }
