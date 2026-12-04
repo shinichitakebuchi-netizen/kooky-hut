@@ -416,10 +416,10 @@ class SettingsActivity : Activity() {
         group(p, "表示するもの")
         switch("再生中の音楽", prefs.getBoolean("island_music", true)) { prefs.edit().putBoolean("island_music", it).apply(); refresh() }
         switch("タイマー・ストップウォッチ・通話", prefs.getBoolean("island_live", true)) { prefs.edit().putBoolean("island_live", it).apply(); refresh() }
-        switch("通知", prefs.getBoolean("island_notif", true)) { prefs.edit().putBoolean("island_notif", it).apply(); refresh() }
+        switch("通知も島に出す（iPhone にはない動き）", prefs.getBoolean("island_notif", false)) { prefs.edit().putBoolean("island_notif", it).apply(); refresh() }
         switch("充電の開始", prefs.getBoolean("island_charge", true)) { prefs.edit().putBoolean("island_charge", it).apply(); refresh() }
         switch("サイレントの切り替え", prefs.getBoolean("island_ringer", true)) { prefs.edit().putBoolean("island_ringer", it).apply(); refresh() }
-        footer(p, "音楽・タイマー・通知を出すには「通知へのアクセス」も必要です。通知が二重に出るときは、Galaxy の設定の「通知」→「通知のポップアップ表示」をオフにすると iPhone に近くなります。")
+        footer(p, "iPhone と同じく、ふつうの通知は上から出る通知（Android のポップアップ）で届き、島には音楽・タイマー・通話・充電・サイレントのような「いま続いていること」だけが出ます。音楽・タイマーを出すには「通知へのアクセス」も必要です。")
         group(p, "位置と大きさ（カメラに合わせる）")
         val dx = prefs.getInt("island_dx", 0); val dy = prefs.getInt("island_dy", 0); val sc = prefs.getInt("island_scale", 100)
         stepper("左右", "${if (dx > 0) "+" else ""}$dx", { prefs.edit().putInt("island_dx", dx - 1).apply(); refresh() }, { prefs.edit().putInt("island_dx", dx + 1).apply(); refresh() })

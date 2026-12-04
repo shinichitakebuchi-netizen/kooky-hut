@@ -160,7 +160,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     }
 
     private fun onNotif(sbn: StatusBarNotification) {
-        if (!on("island_notif")) return
+        if (!prefs.getBoolean("island_notif", false)) return
         if (sbn.packageName == fgPkg) return    // いま開いているアプリの通知は出さない
         val n = sbn.notification ?: return
         val ex = n.extras ?: return
@@ -306,16 +306,17 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             title = "HutIsland"
         }
         lp = p
-        setWindow(false, touchable = false)
+        setWindow(false, touchable = false, around = idleRect())
         try { wm.addView(v, p) } catch (e: Exception) { view = null }
         cur.set(idleRect())
     }
 
     // 小さい窓（島のまわりだけ）／大きい窓（広げたとき）
-    private fun setWindow(big: Boolean, touchable: Boolean) {
+    private fun setWindow(big: Boolean, touchable: Boolean, around: RectF? = null) {
         val p = lp ?: return
         bigWindow = big
-        val r = if (big) RectF(0f, 0f, screenW().toFloat(), mediaRect().bottom + d(16f)) else compactRect(2.1f).apply { inset(-d(8f), 0f); top = 0f; bottom += d(8f) }
+        val r = if (big) RectF(0f, 0f, screenW().toFloat(), mediaRect().bottom + d(16f))
+            else RectF(around ?: idleRect()).apply { inset(-d(6f), 0f); top = 0f; bottom += d(6f) }
         p.x = r.left.toInt(); p.y = 0; p.width = r.width().toInt().coerceAtLeast(1); p.height = r.height().toInt().coerceAtLeast(1)
         p.flags = if (touchable) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         try { view?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, p) } } catch (e: Exception) {}
@@ -358,8 +359,9 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         }
         val big = m == Mode.MEDIA || m == Mode.BANNER
         val touch = m == Mode.MEDIA || m == Mode.BANNER || m == Mode.COMPACT
+        // 窓は島のまわりだけ（ほかのボタンを邪魔しない）。動いている間は、動く範囲を包む大きさ
         if (big) setWindow(true, touch)
-        else if (!bigWindow) setWindow(false, touch)
+        else if (!bigWindow) setWindow(false, touch, RectF(cur).apply { union(target) })
         if (prev == Mode.HIDDEN && m != Mode.HIDDEN) cur.set(idleRect())
         val from = RectF(cur)
         val oldMode = contentMode
@@ -379,7 +381,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: Animator) {
                     contentMode = m; contentKind = kind; contentAlpha = 1f
-                    if (!big) setWindow(false, touch)
+                    if (!big) setWindow(false, touch, target)
                     v.invalidate()
                 }
             })
