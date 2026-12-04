@@ -183,6 +183,27 @@ object Ios {
             }
             "info" -> { c.drawCircle(cx, cy, s * 0.42f, p); c.drawLine(cx, cy - s * 0.02f, cx, cy + s * 0.2f, p); c.drawCircle(cx, cy - s * 0.17f, s * 0.05f, f) }
             "minus" -> { c.drawCircle(cx, cy, s * 0.42f, p); c.drawLine(cx - s * 0.18f, cy, cx + s * 0.18f, cy, p) }
+            "check" -> {
+                val path = Path()
+                path.moveTo(l + s * 0.2f, t + s * 0.52f); path.lineTo(l + s * 0.42f, t + s * 0.74f); path.lineTo(l + s * 0.82f, t + s * 0.26f)
+                p.strokeWidth = s * 0.11f; c.drawPath(path, p)
+            }
+            "mic" -> {
+                c.drawRoundRect(cx - s * 0.13f, t + s * 0.1f, cx + s * 0.13f, t + s * 0.58f, s * 0.13f, s * 0.13f, p)
+                c.drawArc(cx - s * 0.26f, t + s * 0.3f, cx + s * 0.26f, t + s * 0.72f, 0f, 180f, false, p)
+                c.drawLine(cx, t + s * 0.72f, cx, t + s * 0.88f, p)
+            }
+            "brush" -> {
+                // 編集メニュー用（ペン先）
+                val path = Path()
+                path.moveTo(l + s * 0.78f, t + s * 0.14f); path.lineTo(l + s * 0.86f, t + s * 0.22f)
+                path.lineTo(l + s * 0.48f, t + s * 0.62f); path.lineTo(l + s * 0.38f, t + s * 0.52f); path.close()
+                c.drawPath(path, p)
+                val tip = Path()
+                tip.moveTo(l + s * 0.36f, t + s * 0.56f); tip.quadTo(l + s * 0.2f, t + s * 0.58f, l + s * 0.16f, t + s * 0.86f)
+                tip.quadTo(l + s * 0.42f, t + s * 0.82f, l + s * 0.45f, t + s * 0.65f); tip.close()
+                c.drawPath(tip, f)
+            }
             "plus" -> { c.drawLine(cx - s * 0.3f, cy, cx + s * 0.3f, cy, p); c.drawLine(cx, cy - s * 0.3f, cx, cy + s * 0.3f, p) }
             "pencil" -> {
                 val path = Path()

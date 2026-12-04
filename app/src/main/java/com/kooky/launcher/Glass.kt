@@ -141,7 +141,7 @@ object Glass {
     }
 
     // ガラスの板
-    class Panel(private val host: View, private val root: View, private val radiusPx: Float, private val levelOverride: Int = -1) : Drawable() {
+    class Panel(private val host: View, private val root: View, private val radiusPx: Float, private val levelOverride: Int = -1, private val dark: Boolean = false) : Drawable() {
         private val d = host.resources.displayMetrics.density
         private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -170,12 +170,12 @@ object Glass {
             // 2. うすい色を重ねる（クリア／標準／色付き）
             val tint = when (if (levelOverride >= 0) levelOverride else level) { 0 -> 0.06f; 2 -> 0.55f; 3 -> 0.72f; else -> 0.22f }
             fill.shader = null
-            fill.color = if (light) Color.WHITE else Color.BLACK
-            fill.alpha = (tint * 255).toInt()
+            fill.color = if (light && !dark) Color.WHITE else Color.BLACK
+            fill.alpha = if (dark) 150 else (tint * 255).toInt()
             c.drawRect(r, fill)
             // 3. 上側のツヤ
             fill.shader = LinearGradient(0f, 0f, 0f, bh * 0.55f,
-                Color.argb(if (light) 90 else 55, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                Color.argb(if (dark) 30 else if (light) 90 else 55, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
             fill.alpha = 255
             c.drawRect(r, fill)
             fill.shader = null

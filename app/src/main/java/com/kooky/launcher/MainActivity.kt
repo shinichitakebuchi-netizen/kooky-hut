@@ -146,8 +146,8 @@ class MainActivity : Activity() {
     private lateinit var pager: Pager
     private lateinit var dockView: LinearLayout
     private lateinit var pill: PillView
-    private lateinit var editBtn: TextView
-    private lateinit var doneBtn: TextView
+    private lateinit var editBtn: IconPill
+    private lateinit var doneBtn: IconPill
     private lateinit var statusBar: StatusBarView
     private var overlay: View? = null
     private var onOverlayClosed: (() -> Unit)? = null
@@ -189,8 +189,8 @@ class MainActivity : Activity() {
         home.addView(dockView)
         pill = PillView(this).apply { font = this@MainActivity.font; setOnClickListener { if (!editMode) openSpotlight() } }
         home.addView(pill)
-        editBtn = glassButton("編集") { showEditMenu() }
-        doneBtn = glassButton("完了") { setEdit(false) }
+        editBtn = iconPill("brush") { showEditMenu() }
+        doneBtn = iconPill("check") { setEdit(false) }
         home.addView(editBtn); home.addView(doneBtn)
         statusBar = StatusBarView(this).apply { font = this@MainActivity.font; showPct = prefs.getBoolean("bar_pct", false) }
         root.addView(statusBar)
@@ -276,7 +276,7 @@ class MainActivity : Activity() {
         if (hasFocus) setupWindow()
     }
 
-    private fun btnH() = dp(32)
+    private fun btnH() = dp(36)
 
     private fun layoutChrome() {
         val m = (side * 0.45f).toInt()
@@ -289,17 +289,17 @@ class MainActivity : Activity() {
         }
         val bm = (side + (cw - iconPx) / 2 - dp(4)).toInt()
         val bt = ((statusH - btnH()) / 2).coerceAtLeast(dp(4)) + dp(2)
-        editBtn.layoutParams = FrameLayout.LayoutParams(-2, btnH(), Gravity.TOP or Gravity.START).apply { topMargin = bt; leftMargin = bm }
-        doneBtn.layoutParams = FrameLayout.LayoutParams(-2, btnH(), Gravity.TOP or Gravity.END).apply { topMargin = bt; rightMargin = bm }
+        editBtn.layoutParams = FrameLayout.LayoutParams(dp(62), btnH(), Gravity.TOP or Gravity.START).apply { topMargin = bt; leftMargin = bm }
+        doneBtn.layoutParams = FrameLayout.LayoutParams(dp(62), btnH(), Gravity.TOP or Gravity.END).apply { topMargin = bt; rightMargin = bm }
         statusBar.layoutParams = FrameLayout.LayoutParams(-1, statusH, Gravity.TOP)
         dockView.post { dockView.background = Glass.Panel(dockView, root, dockH * 0.42f) }
         pill.post { pill.background = Glass.Panel(pill, root, pillH / 2f) }
     }
 
-    private fun glassButton(t: String, act: () -> Unit) = TextView(this).apply {
-        text = t; textSize = 15f; gravity = Gravity.CENTER; setTypeface(font, Typeface.BOLD)
-        setPadding(dp(18), 0, dp(18), 0); visibility = View.GONE
+    private fun iconPill(type: String, act: () -> Unit) = IconPill(this, type).apply {
+        visibility = View.GONE; isClickable = true
         setOnClickListener { act() }
+        contentDescription = if (type == "check") "完了" else "編集"
     }
 
     override fun onDestroy() {
@@ -643,8 +643,8 @@ class MainActivity : Activity() {
             statusBar.dark = n > 0 && sum / n > 0.7f
         }
         for (b in listOf(editBtn, doneBtn)) {
-            b.setTextColor(inkC)
-            b.background = Glass.Panel(b, root, btnH() / 2f, 3)
+            b.color = inkC
+            b.background = Glass.Panel(b, root, btnH() / 2f, 1)
         }
         dockView.background?.invalidateSelf(); pill.background?.invalidateSelf()
     }
@@ -875,6 +875,7 @@ class MainActivity : Activity() {
             jiggle(inner)
             box.addView(minusBadge { askRemoveWidget(key) }, FrameLayout.LayoutParams(dp(24), dp(24)).apply { leftMargin = -dp(8); topMargin = -dp(8) })
             val t = editTouch(key, null)
+            box.addView(resizeHandle(key), FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).apply { rightMargin = -dp(14); bottomMargin = -dp(14) })
             box.setOnTouchListener(t)
             if (content !is WidgetView) content.setOnTouchListener(t)
         } else {
@@ -911,6 +912,7 @@ class MainActivity : Activity() {
             jiggle(frame)
             box.addView(minusBadge { askRemoveWidget(key) }, FrameLayout.LayoutParams(dp(24), dp(24)).apply { leftMargin = -dp(8); topMargin = -dp(8) })
             frame.setOnTouchListener(editTouch(key, null))
+            box.addView(resizeHandle(key), FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).apply { rightMargin = -dp(14); bottomMargin = -dp(14) })
         } else {
             frame.onLong = { showWidgetMenu(key, frame) }
         }
@@ -956,6 +958,7 @@ class MainActivity : Activity() {
             jiggle(sf)
             box.addView(minusBadge { askRemoveWidget(key) }, FrameLayout.LayoutParams(dp(24), dp(24)).apply { leftMargin = -dp(8); topMargin = -dp(8) })
             sf.setOnTouchListener(editTouch(key, null))
+            box.addView(resizeHandle(key), FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).apply { rightMargin = -dp(14); bottomMargin = -dp(14) })
         } else {
             sf.onLong = { showWidgetMenu(key, sf) }
         }
@@ -988,20 +991,73 @@ class MainActivity : Activity() {
             listOf(Triple("削除", 2) { removeWidget(key) }, Triple("キャンセル", 1) {}))
     }
 
+    private fun resizedKey(k: String, s: String) = k.split(":").toMutableList().also { it[2] = s }.joinToString(":")
+
+    private fun resizeWidget(key: String, s: String) {
+        val nk = resizedKey(key, s)
+        if (isStack(key)) {
+            val list = stacks.remove(key)!!.map { resizedKey(it, s) }.toMutableList()
+            stacks[nk] = list; stackSel[nk] = stackSel.remove(key) ?: 0
+        }
+        val at = pos.remove(key) ?: Pos(0, 0, 0)
+        placeForce(pos, nk, at); saveLayout(); buildAll(full = false)
+    }
+
+    // 編集中の右下のつまみ（iOS のように引っぱって大きさを変える）
+    private fun resizeHandle(key: String): View {
+        val sizes = widgetSizes(key)
+        val v = object : View(this) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+            override fun onDraw(c: Canvas) {
+                val r = smallW * 0.14f
+                val w = width.toFloat(); val h = height.toFloat(); val o = dpf(9f)
+                val rect = RectF(w - o - r * 2, h - o - r * 2, w - o, h - o)
+                p.strokeWidth = dpf(5.5f); p.color = Color.argb(60, 0, 0, 0)
+                c.drawArc(rect.apply { offset(0f, dpf(0.8f)) }, 10f, 70f, false, p)
+                rect.offset(0f, -dpf(0.8f))
+                p.strokeWidth = dpf(4.5f); p.color = Color.argb(235, 255, 255, 255)
+                c.drawArc(rect, 10f, 70f, false, p)
+            }
+        }
+        if (sizes.size < 2) v.visibility = View.INVISIBLE
+        var sx = 0f; var sy = 0f; var w0 = 0; var h0 = 0; var cur = wSize(key)
+        var ghost: View? = null
+        val gl = IntArray(2); val rl = IntArray(2)
+        v.setOnTouchListener { _, e ->
+            val box = v.parent as? View ?: return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    sx = e.rawX; sy = e.rawY; w0 = box.width; h0 = box.height; cur = wSize(key)
+                    box.getLocationInWindow(gl); root.getLocationInWindow(rl)
+                    val g = View(this).apply {
+                        background = GradientDrawable().apply { cornerRadius = smallW * 0.14f; setColor(Color.argb(50, 255, 255, 255)); setStroke(dp(2), Color.argb(200, 255, 255, 255)) }
+                    }
+                    root.addView(g, FrameLayout.LayoutParams(w0, h0).apply { leftMargin = gl[0] - rl[0]; topMargin = gl[1] - rl[1] })
+                    ghost = g
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val tw = w0 + (e.rawX - sx); val th = h0 + (e.rawY - sy)
+                    val best = sizes.minByOrNull { s -> val (pw, ph) = widgetPx(resizedKey(key, s)); abs(pw - tw) + abs(ph - th) } ?: cur
+                    if (best != cur) { cur = best; v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                    val (pw, ph) = widgetPx(resizedKey(key, cur))
+                    ghost?.layoutParams = (ghost?.layoutParams as FrameLayout.LayoutParams).apply { width = pw; height = ph }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    ghost?.let { root.removeView(it) }; ghost = null
+                    if (e.actionMasked == MotionEvent.ACTION_UP && cur != wSize(key)) resizeWidget(key, cur)
+                }
+            }
+            true
+        }
+        return v
+    }
+
     private fun showWidgetMenu(key: String, anchor: View) {
         val size = wSize(key)
         val items = mutableListOf<MItem>()
         val names = mapOf("s" to "小サイズにする", "m" to "中サイズにする", "l" to "大サイズにする")
-        fun resized(k: String, s: String) = k.split(":").toMutableList().also { it[2] = s }.joinToString(":")
-        for (s in widgetSizes(key)) if (s != size) items.add(MItem(names[s]!!, "grid") {
-            val nk = resized(key, s)
-            if (isStack(key)) {
-                val list = stacks.remove(key)!!.map { resized(it, s) }.toMutableList()
-                stacks[nk] = list; stackSel[nk] = stackSel.remove(key) ?: 0
-            }
-            val at = pos.remove(key) ?: Pos(0, 0, 0)
-            placeForce(pos, nk, at); saveLayout(); buildAll()
-        })
+        for (s in widgetSizes(key)) if (s != size) items.add(MItem(names[s]!!, "grid") { resizeWidget(key, s) })
         if (isStack(key)) {
             items.add(MItem("表示中のウィジェットを外す", "minus") {
                 val list = stacks[key]
@@ -2188,19 +2244,32 @@ class MainActivity : Activity() {
         return g
     }
 
-    private fun searchField(hintText: String): Pair<FrameLayout, EditText> {
+    private fun searchField(hintText: String, mic: (() -> Unit)? = null, dark: Boolean = false, glassIcon: Boolean = true): Pair<FrameLayout, EditText> {
         val bar = FrameLayout(this)
         val et = EditText(this).apply {
-            hint = hintText; textSize = 17f; typeface = font; setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_GO
-            setTextColor(Color.WHITE); setHintTextColor(Color.argb(170, 255, 255, 255))
-            background = null; setPadding(dp(42), 0, dp(14), 0); gravity = Gravity.CENTER_VERTICAL
+            hint = hintText; textSize = if (dark) 18f else 17f; typeface = font; setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_GO
+            setTextColor(Color.WHITE); setHintTextColor(Color.argb(if (dark) 150 else 170, 255, 255, 255))
+            background = null; setPadding(if (glassIcon) dp(42) else dp(20), 0, if (mic != null) dp(50) else dp(14), 0); gravity = Gravity.CENTER_VERTICAL
         }
-        bar.addView(object : View(this) {
+        if (glassIcon) bar.addView(object : View(this) {
             override fun onDraw(c: Canvas) = Ios.magnifier(c, dpf(15f), height / 2f - dpf(8f), dpf(16f), Color.argb(200, 255, 255, 255))
         }, FrameLayout.LayoutParams(-1, -1))
         bar.addView(et, FrameLayout.LayoutParams(-1, -1))
-        bar.post { bar.background = Glass.Panel(bar, root, bar.height / 2f, 0) }
+        if (mic != null) bar.addView(GlyphView(this, "mic", Color.argb(200, 255, 255, 255)).apply {
+            setPadding(dp(10), dp(10), dp(10), dp(10)); setOnClickListener { mic() }
+        }, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(16) })
+        bar.post { bar.background = Glass.Panel(bar, root, bar.height / 2f, 0, dark) }
         return bar to et
+    }
+
+    private fun voiceSearch() {
+        closeOverlay(fast = true)
+        val tries = listOf(
+            Intent(android.speech.RecognizerIntent.ACTION_WEB_SEARCH),
+            Intent(Intent.ACTION_VOICE_COMMAND),
+            Intent(Intent.ACTION_ASSIST))
+        for (i in tries) try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (e: Exception) {}
+        Toast.makeText(this, "音声検索を開けませんでした", Toast.LENGTH_SHORT).show()
     }
 
     private fun suggestions(n: Int): List<App> {
@@ -2211,11 +2280,13 @@ class MainActivity : Activity() {
 
     private fun openSpotlight() {
         val fl = FrameLayout(this).apply { setBackgroundColor(Color.argb(if (isLight) 60 else 90, 0, 0, 0)) }
-        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), statusH + dp(8), dp(16), dp(90)) }
+        // iOS 26：上に黒っぽいガラスの「検索または頼む」、その下に提案
+        val barTop = statusH + dp(2)
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), barTop + dp(66), dp(14), dp(90)) }
         val sc = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(results) }
         fl.addView(sc, FrameLayout.LayoutParams(-1, -1))
-        val (bar, field) = searchField("検索")
-        fl.addView(bar, FrameLayout.LayoutParams(-1, dp(46), Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), maxOf(imeH, navInset) + dp(10)) })
+        val (bar, field) = searchField("検索または頼む", mic = { voiceSearch() }, dark = true, glassIcon = false)
+        fl.addView(bar, FrameLayout.LayoutParams(-1, dp(56), Gravity.TOP).apply { setMargins(dp(12), barTop, dp(12), 0) })
         var sy = 0f
         sc.setOnTouchListener { _, e ->
             when (e.actionMasked) {
@@ -2228,8 +2299,7 @@ class MainActivity : Activity() {
         fun render(q: String) {
             results.removeAllViews()
             if (q.isBlank()) {
-                results.addView(sectionTitle("Siri からの提案"))
-                results.addView(card().apply { addView(appGrid(suggestions(8))) })
+                results.addView(card().apply { setPadding(dp(4), dp(14), dp(4), dp(8)); addView(appGrid(suggestions(4))) })
                 return
             }
             val ql = q.lowercase()
@@ -2280,17 +2350,11 @@ class MainActivity : Activity() {
         }
         render("")
         showOverlay(fl)
-        imeTarget = bar
-        results.translationY = -dpf(20f); results.animate().translationY(0f).setDuration(260).setInterpolator(ease).start()
+        bar.scaleX = 0.92f; bar.alpha = 0f
+        bar.animate().scaleX(1f).alpha(1f).setDuration(420).setInterpolator(Spring(0.8f, 7.2f)).start()
+        results.translationY = -dpf(24f); results.alpha = 0f
+        results.animate().translationY(0f).alpha(1f).setDuration(300).setStartDelay(40).setInterpolator(ease).start()
         showKeyboard(field)
-        main.postDelayed({
-            if (imeTarget === bar && imeH == 0 && overlay === fl) {
-                imeTarget = null
-                fl.removeView(bar)
-                fl.addView(bar, FrameLayout.LayoutParams(-1, dp(46), Gravity.TOP).apply { setMargins(dp(16), statusH + dp(8), dp(16), 0) })
-                results.setPadding(dp(16), statusH + dp(62), dp(16), dp(40))
-            }
-        }, 1300)
     }
 
     private fun showKeyboard(et: EditText) {
@@ -2456,35 +2520,72 @@ class MainActivity : Activity() {
     }
 
     private fun openLibrarySearch() {
-        val fl = FrameLayout(this).apply { setBackgroundColor(Color.argb(if (isLight) 60 else 90, 0, 0, 0)) }
+        val fl = FrameLayout(this).apply { setBackgroundColor(Color.argb(if (isLight) 70 else 100, 0, 0, 0)) }
+        // 上：ガラスの検索欄＋「キャンセル」（iOS 26）
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val (bar, field) = searchField("App ライブラリ")
-        fl.addView(bar, FrameLayout.LayoutParams(-1, dp(44), Gravity.TOP).apply { setMargins(dp(16), statusH + dp(8), dp(16), 0) })
-        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), navInset + dp(30)) }
+        top.addView(bar, LinearLayout.LayoutParams(0, dp(48), 1f))
+        top.addView(TextView(this).apply {
+            text = "キャンセル"; textSize = 17f; typeface = font; setTextColor(Color.WHITE); setPadding(dp(14), dp(8), dp(4), dp(8))
+            setOnClickListener { closeOverlay() }
+        })
+        fl.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(16), statusH + dp(14), dp(16), 0) })
+        // 一覧：区切り線だけの平らなリスト
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(6), dp(34), navInset + dp(30)) }
         val sc = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(listCol) }
-        fl.addView(sc, FrameLayout.LayoutParams(-1, -1).apply { topMargin = statusH + dp(60) })
+        fl.addView(sc, FrameLayout.LayoutParams(-1, -1).apply { topMargin = statusH + dp(76) })
+        // 右の索引（A ● D ● F …）
+        val index = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        fl.addView(index, FrameLayout.LayoutParams(dp(22), -2, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(6); topMargin = statusH / 2 })
         val coll = Collator.getInstance(Locale.JAPANESE)
         val all = libraryList().sortedWith { a, b -> coll.compare(a.label, b.label) }
+        val anchors = LinkedHashMap<String, View>()
+        fun order(h: String) = when { h == "#" -> "3"; h[0] in 'A'..'Z' -> "1$h"; else -> "2$h" }
         fun render(q: String) {
-            listCol.removeAllViews()
+            listCol.removeAllViews(); anchors.clear(); index.removeAllViews()
             val ql = q.lowercase()
             val hits = if (q.isBlank()) all else all.filter { it.label.lowercase().contains(ql) }
-            val sorted = hits.groupBy { kanaIndex(it.label) }.toSortedMap(compareBy {
-                when { it == "#" -> "3"; it[0] in 'A'..'Z' -> "2$it"; else -> "1$it" }
-            })
-            for ((h, list) in sorted) {
-                listCol.addView(TextView(this).apply { text = h; textSize = 15f; setTypeface(font, Typeface.BOLD); setTextColor(Color.argb(210, 255, 255, 255)); setPadding(dp(4), dp(14), 0, dp(6)) })
-                val c = card().apply { setPadding(dp(14), dp(4), dp(14), dp(4)) }
-                list.forEachIndexed { i, a ->
-                    if (i > 0) c.addView(hairline(Color.argb(50, 255, 255, 255)), LinearLayout.LayoutParams(-1, maxOf(1, dp(1) / 2)).apply { leftMargin = dp(52) })
-                    c.addView(LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(7), 0, dp(7))
-                        addView(ImageView(this@MainActivity).apply { setImageBitmap(a.icon) }, LinearLayout.LayoutParams(dp(40), dp(40)))
-                        addView(TextView(this@MainActivity).apply { text = a.label; textSize = 17f; typeface = font; setTextColor(Color.WHITE); setPadding(dp(12), 0, 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-                        setOnClickListener { closeOverlay(fast = true); launch(a.key, null) }
-                    })
+            val sorted = hits.groupBy { kanaIndex(it.label) }.toSortedMap(compareBy { order(it) })
+            var first = true
+            for ((h, list) in sorted) for (a in list) {
+                if (!first) listCol.addView(hairline(Color.argb(55, 255, 255, 255)), LinearLayout.LayoutParams(-1, maxOf(1, dp(1) / 2)).apply { leftMargin = dp(68) })
+                first = false
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(9), 0, dp(9))
+                    addView(ImageView(this@MainActivity).apply { setImageBitmap(a.icon) }, LinearLayout.LayoutParams(dp(54), dp(54)))
+                    addView(TextView(this@MainActivity).apply { text = a.label; textSize = 18f; typeface = font; setTextColor(Color.WHITE); setPadding(dp(14), 0, 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                    setOnClickListener { closeOverlay(fast = true); launch(a.key, null) }
                 }
-                listCol.addView(c)
+                if (h !in anchors) anchors[h] = row
+                listCol.addView(row)
             }
+            if (q.isNotBlank()) return
+            anchors.keys.forEachIndexed { i, h ->
+                if (i > 0) index.addView(View(this).apply {
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(200, 255, 255, 255)) }
+                }, LinearLayout.LayoutParams(dp(5), dp(5)).apply { topMargin = dp(4); bottomMargin = dp(4) })
+                index.addView(TextView(this).apply {
+                    text = h; tag = h; textSize = 11f; setTypeface(font, Typeface.BOLD); setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                }, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        var lastH: String? = null
+        index.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_MOVE) {
+                index.parent?.requestDisallowInterceptTouchEvent(true)
+                var hit: String? = null; var best = Float.MAX_VALUE
+                for (i in 0 until index.childCount) {
+                    val c = index.getChildAt(i); val h = c.tag as? String ?: continue
+                    val d = abs(c.top + c.height / 2f - e.y)
+                    if (d < best) { best = d; hit = h }
+                }
+                if (hit != null && hit != lastH) {
+                    lastH = hit
+                    anchors[hit]?.let { sc.scrollTo(0, it.top) }
+                    index.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            } else lastH = null
+            true
         }
         field.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) = render(s?.toString() ?: "")
@@ -2493,6 +2594,8 @@ class MainActivity : Activity() {
         })
         render("")
         showOverlay(fl)
+        sc.alpha = 0f; sc.translationY = dpf(24f)
+        sc.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(ease).start()
         showKeyboard(field)
     }
 

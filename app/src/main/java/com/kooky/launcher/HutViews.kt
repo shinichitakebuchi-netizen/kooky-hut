@@ -327,3 +327,13 @@ class StackFrame(context: Context) : FrameLayout(context) {
         }
     }
 }
+
+// 編集中の上の丸いボタン（iOS 26 のように記号だけ）
+class IconPill(context: Context, private val type: String) : View(context) {
+    var color = Color.WHITE
+        set(v) { field = v; invalidate() }
+    override fun onDraw(c: Canvas) {
+        val s = height * 0.52f
+        Ios.glyph(c, type, (width - s) / 2f, (height - s) / 2f, s, color)
+    }
+}
