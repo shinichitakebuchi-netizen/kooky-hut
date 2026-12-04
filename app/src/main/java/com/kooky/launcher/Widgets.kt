@@ -32,7 +32,7 @@ abstract class WidgetView(context: Context) : View(context) {
     protected val tp = Paint(Paint.ANTI_ALIAS_FLAG)
     protected val pp = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bgp = Paint(Paint.ANTI_ALIAS_FLAG)
-    val radius get() = minOf(width, height) * 0.14f
+    val radius get() = minOf(width, height) * 0.155f
 
     protected open fun bgColors(): IntArray =
         if (light) intArrayOf(Color.WHITE, Color.WHITE) else intArrayOf(Color.parseColor("#1C1C1E"), Color.parseColor("#1C1C1E"))

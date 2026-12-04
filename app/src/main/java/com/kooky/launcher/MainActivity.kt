@@ -123,15 +123,15 @@ class MainActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun dpf(v: Float) = v * resources.displayMetrics.density
     private val screenW by lazy { resources.displayMetrics.widthPixels }
-    private val iconPx by lazy { (screenW * 0.153f).toInt() }
+    private val iconPx by lazy { (screenW * 0.16f).toInt() }   // iPhone の実機写真：アイコンは画面幅の約16%
     private val cw by lazy { (screenW + iconPx) / 5f }
     private val side by lazy { (screenW - cw * 4) / 2f }
     private val iconPad by lazy { (iconPx * 0.15f).toInt() }
     private val statusH by lazy { resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) resources.getDimensionPixelSize(it) else dp(28) } }
     private var navInset = 0
     private var imeH = 0
-    private val dockH by lazy { iconPx + dp(30) }
-    private val pillH by lazy { dp(32) }
+    private val dockH by lazy { (iconPx * 1.45f).toInt() }   // iOS 26：ドックの高さはアイコンの約1.45倍
+    private val pillH by lazy { (iconPx * 0.44f).toInt() }   // iOS 26：検索の丸はアイコンの約0.44倍の高さ
     private val smallW by lazy { (cw + iconPx).toInt() }
     private val mediumW by lazy { (cw * 3 + iconPx).toInt() }
     private val widgetGap by lazy { (cw - iconPx).toInt() }
@@ -207,7 +207,13 @@ class MainActivity : Activity() {
 
         pager.onPageChanged = { pill.showDots(it - firstHome, homePages) }
         pager.onScrollFraction = { updateChrome(it) }
-        pager.onPullDown = { if (!editMode && overlay == null && pager.current in firstHome..homePages) openSpotlight() }
+        pager.onPullDown = {
+            if (!editMode && overlay == null) {
+                if (pager.current in firstHome..homePages) openSpotlight()
+                // App ライブラリで下にはらうと、アプリの一覧（iPhone と同じ）。一番上まで戻っているときだけ
+                else if (pager.current == homePages + 1 && ((pager.getChildAt(pager.current) as? ScrollView)?.scrollY ?: 0) == 0) openLibrarySearch()
+            }
+        }
         root.topZone = statusH + dp(10)
         root.onTopSwipe = { fx -> if (iosBar && overlay == null && !editMode) { expandShade(fx > 0.6f); true } else false }
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
@@ -283,23 +289,29 @@ class MainActivity : Activity() {
         if (hasFocus) setupWindow()
     }
 
-    private fun btnH() = dp(36)
+    private var dockCellW = 0f
+    private fun btnH() = (screenW * 0.08f).toInt()   // iOS 26：編集中の上のボタンは画面幅の約8%の高さ
 
     private fun layoutChrome() {
-        val m = (side * 0.45f).toInt()
+        // iOS 26 のドック：画面の端までは広げず、アイコンの並びの幅に収める。中のアイコンは少し詰めて並ぶ
+        val iconLeft = side + (cw - iconPx) / 2
+        val m = (iconLeft - iconPx * 0.06f).toInt().coerceAtLeast(dp(6))
+        val dockW = screenW - m * 2
+        val padX = ((0.78f * iconPx - dockW / 8f) / 0.75f).toInt().coerceAtLeast(0)
         dockView.layoutParams = FrameLayout.LayoutParams(-1, dockH, Gravity.BOTTOM).apply {
             leftMargin = m; rightMargin = m; bottomMargin = navInset + dp(6)
         }
-        dockView.setPadding(side.toInt() - m, 0, side.toInt() - m, 0)
-        pill.layoutParams = FrameLayout.LayoutParams(dp(96), pillH, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = navInset + dp(6) + dockH + dp(12)
+        dockView.setPadding(padX, 0, padX, 0)
+        dockCellW = (dockW - padX * 2) / 4f
+        pill.layoutParams = FrameLayout.LayoutParams((iconPx * 1.08f).toInt(), pillH, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = navInset + dp(6) + dockH + pillGap()
         }
-        val bm = (side + (cw - iconPx) / 2 - dp(4)).toInt()
+        val bm = (screenW * 0.085f).toInt()
         val bt = ((statusH - btnH()) / 2).coerceAtLeast(dp(4)) + dp(2)
-        editBtn.layoutParams = FrameLayout.LayoutParams(dp(62), btnH(), Gravity.TOP or Gravity.START).apply { topMargin = bt; leftMargin = bm }
-        doneBtn.layoutParams = FrameLayout.LayoutParams(dp(62), btnH(), Gravity.TOP or Gravity.END).apply { topMargin = bt; rightMargin = bm }
+        editBtn.layoutParams = FrameLayout.LayoutParams((screenW * 0.16f).toInt(), btnH(), Gravity.TOP or Gravity.START).apply { topMargin = bt; leftMargin = bm }
+        doneBtn.layoutParams = FrameLayout.LayoutParams((screenW * 0.16f).toInt(), btnH(), Gravity.TOP or Gravity.END).apply { topMargin = bt; rightMargin = bm }
         statusBar.layoutParams = FrameLayout.LayoutParams(-1, statusH, Gravity.TOP)
-        dockView.post { dockView.background = Glass.Panel(dockView, root, dockH * 0.42f) }
+        dockView.post { dockView.background = Glass.Panel(dockView, root, dockH * 0.4f) }
         pill.post { pill.background = Glass.Panel(pill, root, pillH / 2f) }
     }
 
@@ -744,6 +756,11 @@ class MainActivity : Activity() {
             pager.addView(buildLibrary())
         }
         buildDock()
+        // 検索の丸：ページの点が入りきる幅は確保する
+        (pill.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val need = maxOf((iconPx * 1.08f).toInt(), dp(13) * homePages + dp(22))
+            if (lp.width != need) { lp.width = need; pill.layoutParams = lp; pill.post { pill.background = Glass.Panel(pill, root, pillH / 2f) } }
+        }
         val target = when {
             keep <= 0 -> 0
             keep > oldHome -> homePages + 1
@@ -763,7 +780,8 @@ class MainActivity : Activity() {
     // 縦長の画面で段の間が開きすぎないよう、1段の高さは「横の1列」の1.08倍まで。余りは上下に半分ずつ
     private fun availTop() = statusH + dp(8)
     private fun availBottom() = pillTopY() - dp(8)
-    private fun pillTopY() = root.height - (navInset + dp(6) + dockH + dp(12) + pillH)
+    private fun pillGap() = (iconPx * 0.3f).toInt()
+    private fun pillTopY() = root.height - (navInset + dp(6) + dockH + pillGap() + pillH)
     private fun cellH() = minOf((availBottom() - availTop()) / 6f, cw * 1.08f)
     private fun gridTop() = availTop() + ((availBottom() - availTop()) - cellH() * 6) / 2
     private fun dockTopY() = root.height - (navInset + dp(6) + dockH)
@@ -877,7 +895,7 @@ class MainActivity : Activity() {
         val inner = FrameLayout(this)
         inner.addView(content, FrameLayout.LayoutParams(-1, -1))
         box.addView(inner, FrameLayout.LayoutParams(-1, -1))
-        if (glass) inner.post { inner.background = Glass.Panel(inner, root, smallW * 0.14f) }
+        if (glass) inner.post { inner.background = Glass.Panel(inner, root, smallW * 0.155f) }
         if (editMode) {
             jiggle(inner)
             box.addView(minusBadge { askRemoveWidget(key) }, FrameLayout.LayoutParams(dp(24), dp(24)).apply { leftMargin = -dp(8); topMargin = -dp(8) })
@@ -898,7 +916,7 @@ class MainActivity : Activity() {
         val (wpx, hpx) = widgetPx(key)
         val box = FrameLayout(this).apply { tag = key; clipChildren = false }
         val frame = WidgetFrame(this)
-        roundClip(frame, smallW * 0.14f)
+        roundClip(frame, smallW * 0.155f)
         val info = try { awm.getAppWidgetInfo(id) } catch (e: Exception) { null }
         if (info != null) {
             val hv = hostViews.getOrPut(id) { awHost.createView(applicationContext, id, info) }
@@ -944,7 +962,7 @@ class MainActivity : Activity() {
         if (content is WidgetView) { content.light = isLight; content.font = font; content.glass = glass; widgets.add(content) }
         val inner = FrameLayout(this)
         inner.addView(content, FrameLayout.LayoutParams(-1, -1))
-        if (glass) inner.post { inner.background = Glass.Panel(inner, root, smallW * 0.14f) }
+        if (glass) inner.post { inner.background = Glass.Panel(inner, root, smallW * 0.155f) }
         if (!editMode) inner.setOnClickListener { widgetTap(type) }
         return inner
     }
@@ -953,7 +971,7 @@ class MainActivity : Activity() {
         val items = stacks[key]!!.filter { valid(it) }
         val box = FrameLayout(this).apply { tag = key; clipChildren = false }
         val sf = StackFrame(this)
-        roundClip(sf, smallW * 0.14f)
+        roundClip(sf, smallW * 0.155f)
         sf.count = items.size
         sf.index = (stackSel[key] ?: 0).coerceIn(0, maxOf(0, items.size - 1))
         sf.builder = { i -> stackChild(items[i]) }
@@ -1016,7 +1034,7 @@ class MainActivity : Activity() {
         val v = object : View(this) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
             override fun onDraw(c: Canvas) {
-                val r = smallW * 0.14f
+                val r = smallW * 0.155f
                 val w = width.toFloat(); val h = height.toFloat(); val o = dpf(9f)
                 val rect = RectF(w - o - r * 2, h - o - r * 2, w - o, h - o)
                 p.strokeWidth = dpf(5.5f); p.color = Color.argb(60, 0, 0, 0)
@@ -1038,7 +1056,7 @@ class MainActivity : Activity() {
                     sx = e.rawX; sy = e.rawY; w0 = box.width; h0 = box.height; cur = wSize(key)
                     box.getLocationInWindow(gl); root.getLocationInWindow(rl)
                     val g = View(this).apply {
-                        background = GradientDrawable().apply { cornerRadius = smallW * 0.14f; setColor(Color.argb(50, 255, 255, 255)); setStroke(dp(2), Color.argb(200, 255, 255, 255)) }
+                        background = GradientDrawable().apply { cornerRadius = smallW * 0.155f; setColor(Color.argb(50, 255, 255, 255)); setStroke(dp(2), Color.argb(200, 255, 255, 255)) }
                     }
                     root.addView(g, FrameLayout.LayoutParams(w0, h0).apply { leftMargin = gl[0] - rl[0]; topMargin = gl[1] - rl[1] })
                     ghost = g
@@ -1187,7 +1205,7 @@ class MainActivity : Activity() {
                 val prev = FrameLayout(this).apply { elevation = dpf(3f) }
                 val content = widgetContent(type, size)
                 if (content is WidgetView) { content.light = isLight; content.font = font; content.glass = false; widgets.add(content) }
-                else { prev.background = GradientDrawable().apply { cornerRadius = smallW * 0.14f; setColor(if (isLight) Color.parseColor("#8E8E93") else Color.parseColor("#3A3A3C")) } }
+                else { prev.background = GradientDrawable().apply { cornerRadius = smallW * 0.155f; setColor(if (isLight) Color.parseColor("#8E8E93") else Color.parseColor("#3A3A3C")) } }
                 prev.addView(content, FrameLayout.LayoutParams(-1, -1))
                 prev.addView(View(this).apply { setOnClickListener { closeOverlay(fast = true); placeNewWidget("w:$type:$size:${System.currentTimeMillis()}") } }, FrameLayout.LayoutParams(-1, -1))
                 item.addView(prev, LinearLayout.LayoutParams(w, h))
@@ -1294,7 +1312,7 @@ class MainActivity : Activity() {
             jiggle(col)
             val topOff = if (inDock) (dockH - ivSize) / 2 else 0
             cell.addView(minusBadge { askRemove(key) }, FrameLayout.LayoutParams(dp(24), dp(24)).apply {
-                leftMargin = ((cw - ivSize) / 2 + iconPad - dp(9)).toInt(); topMargin = topOff + iconPad - dp(9)
+                leftMargin = (((if (inDock && dockCellW > 0f) dockCellW else cw) - ivSize) / 2 + iconPad - dp(9)).toInt(); topMargin = topOff + iconPad - dp(9)
             })
             val t = editTouch(key, iv)
             iv.setOnTouchListener(t); cell.setOnTouchListener(t)
@@ -1663,7 +1681,7 @@ class MainActivity : Activity() {
         var occupied = false
         val canMerge = dragKeys.none { isWidget(it) || isFolder(it) }
         if (y > dockTopY() - dp(4) && !isWidget(key)) {
-            if (dragKeys.none { isFolder(it) }) spot = "d:" + ((x - dockView.left - dockView.paddingLeft) / cw).toInt().coerceIn(0, 3)
+            if (dragKeys.none { isFolder(it) }) spot = "d:" + ((x - dockView.left - dockView.paddingLeft) / ((dockView.width - dockView.paddingLeft - dockView.paddingRight) / 4f).coerceAtLeast(1f)).toInt().coerceIn(0, 3)
         } else {
             val p = pager.current - firstHome
             if (p in 0 until homePages && y > gridTop() - dp(10)) {
@@ -2407,7 +2425,7 @@ class MainActivity : Activity() {
             return FrameLayout(this).apply {
                 addView(content, FrameLayout.LayoutParams(-1, -1))
                 setOnClickListener { tap() }
-                if (widgetGlass) post { background = Glass.Panel(this, root, smallW * 0.14f) }
+                if (widgetGlass) post { background = Glass.Panel(this, root, smallW * 0.155f) }
             }.also { it.layoutParams = LinearLayout.LayoutParams(w, smallW) }
         }
         col.addView(box(WeatherWidget(this, true).apply { data = Weather.cur }, mediumW) { openWeatherApp() }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(20) })
@@ -2419,7 +2437,7 @@ class MainActivity : Activity() {
         sug.addView(TextView(this).apply { text = "Siri からの提案"; textSize = 13f; setTypeface(font, Typeface.BOLD); setTextColor(Color.argb(210, 255, 255, 255)); setPadding(dp(8), 0, 0, dp(8)) })
         sug.addView(appGrid(suggestions(8), closeFirst = false))
         col.addView(sug, LinearLayout.LayoutParams(mediumW, -2).apply { topMargin = dp(20) })
-        sug.post { sug.background = Glass.Panel(sug, root, smallW * 0.14f, 0) }
+        sug.post { sug.background = Glass.Panel(sug, root, smallW * 0.155f, 0) }
         col.addView(TextView(this).apply {
             text = "編集"; textSize = 15f; gravity = Gravity.CENTER; setTypeface(font, Typeface.BOLD); setTextColor(Color.WHITE)
             setPadding(dp(18), dp(8), dp(18), dp(8)); setOnClickListener { pager.snapTo(firstHome); setEdit(true) }

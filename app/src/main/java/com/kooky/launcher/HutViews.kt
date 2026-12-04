@@ -154,11 +154,11 @@ class PillView(context: Context) : View(context) {
             return
         }
         p.color = ink
-        p.textSize = (if (wide) 16.5f else 14.5f) * d
+        p.textSize = if (wide) 16.5f * d else h * 0.5f
         p.typeface = Typeface.create(font, if (wide) Typeface.NORMAL else Typeface.BOLD)
         p.alpha = if (wide) 200 else 255
         val tw = p.measureText(label)
-        val iconW = (if (wide) 15f else 13f) * d
+        val iconW = if (wide) 15f * d else h * 0.46f
         val x = if (wide) 12f * d else (w - (iconW + 5f * d + tw)) / 2
         Ios.magnifier(c, x, h / 2 - iconW / 2, iconW, p.color)
         c.drawText(label, x + iconW + 6f * d, h / 2 - (p.descent() + p.ascent()) / 2, p)

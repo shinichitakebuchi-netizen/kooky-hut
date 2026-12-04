@@ -329,7 +329,13 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val top = maxOf(cy - hh / 2, d(4f))
         return RectF(cx - ww / 2, top, cx + ww / 2, top + hh)
     }
-    private fun compactRect(side: Float): RectF { val r = idleRect(); val e = r.height() * side; return RectF(r.left - e, r.top, r.right + e, r.bottom) }
+    // 横に広がるのは、画面幅の 6 割まで（iPhone の充電表示なども、画面の端までは伸びない）
+    private fun compactRect(side: Float): RectF {
+        val r = idleRect()
+        val maxE = ((screenW() * 0.62f - r.width()) / 2f).coerceAtLeast(0f)
+        val e = minOf(r.height() * side, maxE)
+        return RectF(r.left - e, r.top, r.right + e, r.bottom)
+    }
     private fun bannerRect(): RectF { val r = idleRect(); return RectF(d(10f), r.top, screenW() - d(10f), r.top + d(80f)) }
     private fun mediaRect(): RectF { val r = idleRect(); return RectF(d(10f), r.top, screenW() - d(10f), r.top + d(200f)) }
     private fun liveRect(l: NotificationService.Live?): RectF {
@@ -339,7 +345,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (l != null && l.actions.isNotEmpty()) h += d(50f)
         return RectF(d(10f), r.top, screenW() - d(10f), r.top + h)
     }
-    private fun sideFor(kind: String) = when (kind) { "charge" -> 1.9f; "ringer" -> 1.7f; "focus" -> 2.0f; "music" -> 0.85f; "nav" -> 1.5f; "progress" -> 0.85f; "other" -> 1.3f; else -> 1.3f }
+    private fun sideFor(kind: String) = when (kind) { "charge" -> 1.15f; "ringer" -> 1.3f; "focus" -> 1.4f; "music" -> 0.85f; "nav" -> 1.5f; "progress" -> 0.85f; "other" -> 1.3f; else -> 1.3f }
     // 2つ目を出す右側の小さな丸
     private fun bubbleRect(pill: RectF): RectF { val s = pill.height(); return RectF(pill.right + d(6f), pill.top, pill.right + d(6f) + s, pill.bottom) }
 
