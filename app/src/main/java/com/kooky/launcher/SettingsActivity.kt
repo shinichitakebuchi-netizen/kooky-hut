@@ -356,6 +356,27 @@ class SettingsActivity : Activity() {
         }
         footer(p, "アイコンを長押しするとメニュー、そのまま動かすと並べ替えです。アイコンを別のアイコンに重ねるとフォルダになります。")
         group(p)
+        // 控えから配置を戻す（1日1回とってある控え。今日の分と前回の分）
+        for ((key, label) in listOf("bak1" to "今日", "bak2" to "前回")) {
+            val day = prefs.getString("${key}_day", null) ?: continue
+            val data = prefs.getString(key, null) ?: continue
+            row("ホーム画面の配置を戻す（$label）", value = day.substring(5).replace("-", "/")) {
+                android.app.AlertDialog.Builder(this, if (isLight) R.style.WaDialog_Light else R.style.WaDialog)
+                    .setTitle("$day の配置に戻しますか？")
+                    .setMessage("その日にはじめてホームを開いたときの並び・フォルダ・ドック・ウィジェットに戻ります。")
+                    .setPositiveButton("戻す") { _, _ ->
+                        try {
+                            val o = org.json.JSONObject(data)
+                            val e = prefs.edit()
+                            for (k in prefs.all.keys) if (k.startsWith("fname_") || k.startsWith("fitems_") || k.startsWith("stk_") || k.startsWith("stksel_")) e.remove(k)
+                            for (k in o.keys()) when (val v = o.get(k)) { is Int -> e.putInt(k, v); is Boolean -> e.putBoolean(k, v); else -> e.putString(k, v.toString()) }
+                            e.remove("order").putBoolean("v3", true).putBoolean("relayout", true).apply(); bump()
+                            Toast.makeText(this, "配置を戻しました", Toast.LENGTH_SHORT).show()
+                        } catch (ex: Exception) { Toast.makeText(this, "戻せませんでした", Toast.LENGTH_SHORT).show() }
+                    }
+                    .setNegativeButton("キャンセル", null).show()
+            }
+        }
         row("ホーム画面のレイアウトをリセット", color = red) {
             android.app.AlertDialog.Builder(this, if (isLight) R.style.WaDialog_Light else R.style.WaDialog)
                 .setTitle("ホーム画面のレイアウトをリセットしますか？")

@@ -372,7 +372,7 @@ class MainActivity : Activity() {
             val oldShine = iconShine
             loadSettings(); setupWindow()
             if (oldShine != iconShine) loadApps()
-            if (prefs.getBoolean("relayout", false)) { prefs.edit().remove("relayout").apply(); if (apps.isNotEmpty()) restoreLayout() }
+            if (prefs.getBoolean("relayout", false)) { prefs.edit().remove("relayout").apply(); if (apps.isNotEmpty()) { restoreLayout(); buildAll() } }
             loadEvents()
             applyTheme()
         }
@@ -415,10 +415,22 @@ class MainActivity : Activity() {
     // ========================================================
     // アプリ・ショートカットの読み込み
     private var iconShine = true
+    private var appRetry = 0
+
     private fun loadApps() {
         val shine = iconShine
         thread {
             val list = try { la.getActivityList(null, me) } catch (e: Exception) { emptyList<LauncherActivityInfo>() }
+            // アプリ一覧がうまく取れなかったとき（起動直後などで空・極端に少ない）は、配置をさわらずに少し待ってやり直す。
+            // ここで進めると「無いアプリ」として配置から外して保存してしまい、並びがリセットされる
+            val known = prefs.getInt("app_count", 0)
+            if ((list.isEmpty() || (known > 8 && list.size < known * 0.6f)) && appRetry < 8) {
+                appRetry++
+                main.postDelayed({ loadApps() }, 2500L)
+                return@thread
+            }
+            appRetry = 0
+            prefs.edit().putInt("app_count", list.size).apply()
             val map = LinkedHashMap<String, App>()
             for (info in list) {
                 if (info.componentName.packageName == packageName) continue
@@ -537,7 +549,24 @@ class MainActivity : Activity() {
     }
 
     // ---------- 読み込み・保存 ----------
+    // 配置の控え：1日1回、その日はじめて読み込んだときの配置をとっておく（今日と前回の2つ）
+    // 何かの拍子に並びが崩れても、設定の「ホーム画面の配置を戻す」で戻せる
+    private fun backupLayout() {
+        if (!prefs.contains("pos")) return
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.JAPAN).format(java.util.Date())
+        if (prefs.getString("bak1_day", "") == today) return
+        val snap = org.json.JSONObject()
+        for ((k, v) in prefs.all) {
+            val keep = k in listOf("pos", "dock", "hidden", "folders", "stacks") || k.startsWith("fname_") || k.startsWith("fitems_") || k.startsWith("stk_") || k.startsWith("stksel_")
+            if (keep && v != null) snap.put(k, v)
+        }
+        val e = prefs.edit()
+        prefs.getString("bak1", null)?.let { e.putString("bak2", it).putString("bak2_day", prefs.getString("bak1_day", "")) }
+        e.putString("bak1", snap.toString()).putString("bak1_day", today).apply()
+    }
+
     private fun restoreLayout() {
+        backupLayout()
         val first = !prefs.contains("pos") && !prefs.contains("order")
         pos.clear(); dock.clear(); hidden.clear(); folders.clear()
         prefs.getString("folders", "")!!.split("\n").filter { it.startsWith("f:") }.forEach { fk ->
