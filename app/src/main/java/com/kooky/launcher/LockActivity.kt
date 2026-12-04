@@ -659,7 +659,10 @@ class LockActivity : Activity() {
     // ========================================================
     // 壁紙（ホームと同じ／ロック画面だけの写真）
     private fun applyWallpaper() {
-        val w = resources.displayMetrics.widthPixels; val h = resources.displayMetrics.heightPixels + navH + statusH
+        // 画面の本当の大きさ（ナビバー・ステータスバー込み）
+        val bounds = if (Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds else null
+        val w = bounds?.width() ?: resources.displayMetrics.widthPixels
+        val h = bounds?.height() ?: (resources.displayMetrics.heightPixels + navH + statusH)
         val depthOn = prefs.getBoolean("lk_depth", true)
         thread {
             var bmp: Bitmap? = null
@@ -667,11 +670,13 @@ class LockActivity : Activity() {
             if (uri != null) try {
                 val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 contentResolver.openInputStream(Uri.parse(uri))?.use { s -> BitmapFactory.decodeStream(s, null, o) }
+                // 画面いっぱいに敷いても粗くならない大きさまでしか縮めない
+                val sw = maxOf(w, 1); val sh = maxOf(h, 1)
                 var smp = 1
-                while (maxOf(o.outWidth, o.outHeight) / smp > 1800) smp *= 2
+                while (o.outWidth / (smp * 2) >= sw && o.outHeight / (smp * 2) >= sh) smp *= 2
                 contentResolver.openInputStream(Uri.parse(uri))?.use { s -> bmp = BitmapFactory.decodeStream(s, null, BitmapFactory.Options().apply { inSampleSize = smp }) }
             } catch (e: Exception) {}
-            val b = bmp ?: Glass.renderPreset(w / 2, h / 2, ThemeClock.isLight(this, prefs.getInt("theme", 2)), prefs.getInt("wall_preset", 0))
+            val b = bmp ?: Glass.renderPreset(w, h, ThemeClock.isLight(this, prefs.getInt("theme", 2)), prefs.getInt("wall_preset", 0))
             val fg = if (uri != null && bmp != null && depthOn) try { foreground(uri, b) } catch (e: Throwable) { null } else null
             runOnUiThread { wall.setImageBitmap(b); clock.fg = fg; applyFilter() }
         }
