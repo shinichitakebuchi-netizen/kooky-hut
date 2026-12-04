@@ -18,7 +18,13 @@ class NotificationService : NotificationListenerService() {
     )
 
     // 時間が進む通知（タイマー・ストップウォッチ・通話など）
-    data class Live(val pkg: String, val title: String, val base: Long, val countDown: Boolean, val call: Boolean, val intent: PendingIntent?)
+    // 続いていること（通話・タイマー・ナビ・進み具合のある通知など）＝ iPhone の「ライブアクティビティ」にあたるもの
+    data class Live(
+        val key: String, val pkg: String, val title: String, val text: String,
+        val base: Long, val countDown: Boolean, val chrono: Boolean,
+        val call: Boolean, val nav: Boolean, val progress: Int, val max: Int,
+        val intent: PendingIntent?, val actions: List<Notification.Action>
+    )
 
     companion object {
         // 今通知が出ているアプリのパッケージ名の集合（丸ごと差し替えるので、読む側で壊れない）
@@ -159,13 +165,24 @@ class NotificationService : NotificationListenerService() {
             items = latest.values.sortedByDescending { it.time }
             // 時間が進む通知
             live = list.mapNotNull { sbn ->
+                if (sbn.packageName == packageName || sbn.packageName == "android") return@mapNotNull null
                 val n = sbn.notification ?: return@mapNotNull null
                 val ex = n.extras ?: return@mapNotNull null
-                if (!sbn.isOngoing || !ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) return@mapNotNull null
-                val cd = ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
-                Live(sbn.packageName, ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "", n.`when`, cd,
-                    n.category == Notification.CATEGORY_CALL, n.contentIntent)
-            }
+                if (!sbn.isOngoing) return@mapNotNull null
+                if ((ex.getString(Notification.EXTRA_TEMPLATE) ?: "").contains("MediaStyle")) return@mapNotNull null
+                val chrono = ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
+                val call = n.category == Notification.CATEGORY_CALL
+                val nav = n.category == Notification.CATEGORY_NAVIGATION
+                val max = ex.getInt(Notification.EXTRA_PROGRESS_MAX)
+                val prog = ex.getInt(Notification.EXTRA_PROGRESS)
+                val hasProgress = max > 0 && !ex.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)
+                val promoted = ex.getBoolean("android.requestPromotedOngoing")
+                if (!(chrono || call || nav || hasProgress || promoted)) return@mapNotNull null
+                val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+                val text = (ex.getCharSequence(Notification.EXTRA_TEXT) ?: ex.getCharSequence(Notification.EXTRA_SUB_TEXT))?.toString()?.replace("\n", " ")?.trim() ?: ""
+                Live(sbn.key, sbn.packageName, title, text, n.`when`, ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN), chrono,
+                    call, nav, if (hasProgress) prog else -1, if (hasProgress) max else 0, n.contentIntent, n.actions?.toList() ?: emptyList())
+            }.sortedBy { if (it.call) 0 else if (it.nav) 1 else if (it.chrono) 2 else 3 }
             onChange?.invoke()
             islandChange?.invoke()
         } catch (e: Exception) {}

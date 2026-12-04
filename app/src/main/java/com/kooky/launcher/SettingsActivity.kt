@@ -415,11 +415,18 @@ class SettingsActivity : Activity() {
         footer(p, "オフにすると、音楽や通知があるときだけ出てきます。")
         group(p, "表示するもの")
         switch("再生中の音楽", prefs.getBoolean("island_music", true)) { prefs.edit().putBoolean("island_music", it).apply(); refresh() }
-        switch("タイマー・ストップウォッチ・通話", prefs.getBoolean("island_live", true)) { prefs.edit().putBoolean("island_live", it).apply(); refresh() }
+        switch("通話・タイマー・ナビ・進み具合", prefs.getBoolean("island_live", true)) { prefs.edit().putBoolean("island_live", it).apply(); refresh() }
         switch("通知も島に出す（iPhone にはない動き）", prefs.getBoolean("island_notif", false)) { prefs.edit().putBoolean("island_notif", it).apply(); refresh() }
         switch("充電の開始", prefs.getBoolean("island_charge", true)) { prefs.edit().putBoolean("island_charge", it).apply(); refresh() }
         switch("サイレントの切り替え", prefs.getBoolean("island_ringer", true)) { prefs.edit().putBoolean("island_ringer", it).apply(); refresh() }
+        switch("おやすみモードの切り替え", prefs.getBoolean("island_focus", true)) { prefs.edit().putBoolean("island_focus", it).apply(); refresh() }
         footer(p, "iPhone と同じく、ふつうの通知は上から出る通知（Android のポップアップ）で届き、島には音楽・タイマー・通話・充電・サイレントのような「いま続いていること」だけが出ます。音楽・タイマーを出すには「通知へのアクセス」も必要です。")
+        group(p, "さわり方")
+        row("タップ", value = "そのアプリを開く") {}
+        row("長押し", value = "広げて操作") {}
+        row("左右にはらう", value = "切り替え") {}
+        row("上にはらう", value = "隠す") {}
+        footer(p, "2つ以上あるときは、もう1つが右側の小さな丸で出ます。")
         group(p, "位置と大きさ（カメラに合わせる）")
         val dx = prefs.getInt("island_dx", 0); val dy = prefs.getInt("island_dy", 0); val sc = prefs.getInt("island_scale", 100)
         stepper("左右", "${if (dx > 0) "+" else ""}$dx", { prefs.edit().putInt("island_dx", dx - 1).apply(); refresh() }, { prefs.edit().putInt("island_dx", dx + 1).apply(); refresh() })
