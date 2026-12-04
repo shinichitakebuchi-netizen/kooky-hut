@@ -233,3 +233,97 @@ class WidgetFrame(context: Context) : FrameLayout(context) {
         return editMode || fired || super.onTouchEvent(ev)
     }
 }
+
+// ウィジェットのスタック（iPhone の「スタック」）：同じ大きさのウィジェットを重ね、上下にはらって切り替える
+//  ・ふつうのとき：上下にはらうと次／前へ。長押しでメニュー。タップは中のウィジェットへ
+//  ・編集中：指の動きを全部横取り（ドラッグ用）
+//  ・切り替えた直後だけ、右側に縦の点（いま何枚目か）を出す
+class StackFrame(context: Context) : FrameLayout(context) {
+    var editMode = false
+    var onLong: (() -> Unit)? = null
+    var count = 1
+    var index = 0
+    var builder: ((Int) -> View)? = null
+    var onIndex: ((Int) -> Unit)? = null
+    private var curView: View? = null
+    private var sx = 0f; private var sy = 0f
+    private var vertical = false; private var fired = false
+    private val d = resources.displayMetrics.density
+    private val slop = 10 * d
+    private var dotsOn = false
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val longR = Runnable { fired = true; performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); onLong?.invoke() }
+    private val hideDots = Runnable { dotsOn = false; invalidate() }
+
+    init { setWillNotDraw(false) }
+
+    fun start() {
+        curView?.let { removeView(it) }
+        val v = builder?.invoke(index) ?: return
+        curView = v
+        addView(v, 0, LayoutParams(-1, -1))
+    }
+
+    private fun showDots() { dotsOn = true; invalidate(); removeCallbacks(hideDots); postDelayed(hideDots, 1400) }
+
+    private fun go(dir: Int) {
+        val b = builder ?: return
+        val ni = (index + dir + count) % count
+        val old = curView
+        val nv = b(ni)
+        addView(nv, LayoutParams(-1, -1))
+        val h = height.toFloat()
+        nv.translationY = h * dir
+        nv.animate().translationY(0f).setDuration(320).setInterpolator(android.view.animation.PathInterpolator(0.25f, 1f, 0.35f, 1f)).start()
+        old?.animate()?.translationY(-h * dir)?.alpha(0.4f)?.setDuration(320)?.withEndAction { removeView(old) }?.start()
+        curView = nv; index = ni
+        onIndex?.invoke(ni)
+        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        showDots()
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (editMode) return true
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { sx = ev.x; sy = ev.y; vertical = false; fired = false; removeCallbacks(longR); postDelayed(longR, 450) }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.x - sx; val dy = ev.y - sy
+                if (abs(dx) > slop || abs(dy) > slop) removeCallbacks(longR)
+                if (!vertical && count > 1 && abs(dy) > slop && abs(dy) > abs(dx)) {
+                    vertical = true; parent?.requestDisallowInterceptTouchEvent(true); showDots(); return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(longR)
+        }
+        return fired || vertical
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (vertical) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> curView?.translationY = (ev.y - sy) * 0.5f
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dy = ev.y - sy
+                    if (abs(dy) > 34 * d && ev.actionMasked == MotionEvent.ACTION_UP) go(if (dy < 0) 1 else -1)
+                    else curView?.animate()?.translationY(0f)?.setDuration(200)?.start()
+                    vertical = false
+                }
+            }
+            return true
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) removeCallbacks(longR)
+        return editMode || fired || super.onTouchEvent(ev)
+    }
+
+    override fun dispatchDraw(c: Canvas) {
+        super.dispatchDraw(c)
+        if (!dotsOn || count < 2) return
+        val gap = 8 * d; val r = 2.6f * d
+        val x = width - 7 * d
+        val y0 = height / 2f - (count - 1) * gap / 2
+        for (i in 0 until count) {
+            p.color = if (i == index) Color.WHITE else Color.argb(110, 255, 255, 255)
+            c.drawCircle(x, y0 + i * gap, if (i == index) r * 1.15f else r, p)
+        }
+    }
+}

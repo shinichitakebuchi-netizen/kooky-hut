@@ -431,15 +431,20 @@ class MainActivity : Activity() {
     }
 
     private fun isFolder(k: String) = k.startsWith("f:")
-    private fun isWidget(k: String) = k.startsWith("w:") || k.startsWith("a:")
+    private fun isWidget(k: String) = k.startsWith("w:") || k.startsWith("a:") || k.startsWith("k:")
     private fun isAppWidget(k: String) = k.startsWith("a:")
     private fun wType(k: String) = if (isAppWidget(k)) "app" else k.split(":").getOrElse(1) { "" }
     private fun wSize(k: String) = k.split(":").getOrElse(2) { "s" }
     private fun awId(k: String) = k.split(":").getOrElse(1) { "0" }.toIntOrNull() ?: 0
     private val WIDGET_TYPES = listOf("weather", "calendar", "clock", "battery", "siri")
     private val liveAppWidgets = mutableSetOf<Int>()
-    private fun valid(k: String) = when {
+    // スタック（"k:番号:大きさ"）→ 重ねているウィジェット
+    private val stacks = LinkedHashMap<String, MutableList<String>>()
+    private val stackSel = HashMap<String, Int>()
+    private fun isStack(k: String) = k.startsWith("k:")
+    private fun valid(k: String): Boolean = when {
         isFolder(k) -> folders[k]?.items?.isNotEmpty() == true
+        isStack(k) -> stacks[k]?.any { !isStack(it) && valid(it) } == true
         isAppWidget(k) -> awId(k) in liveAppWidgets
         isWidget(k) -> wType(k) in WIDGET_TYPES
         else -> k in apps
@@ -540,6 +545,14 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("v3", true).apply()
             for (k in old) { if (!valid(k)) continue; pos[k] = firstFree(pos, maxPage(pos), sizeOf(k), lastIndex(maxPage(pos))) }
         }
+        stacks.clear(); stackSel.clear()
+        prefs.getString("stacks", "")!!.split("\n").filter { it.startsWith("k:") }.forEach { sk ->
+            val items = prefs.getString("stk_$sk", "")!!.split("\n").filter { it.isNotEmpty() }.toMutableList()
+            for (it in items) if (isAppWidget(it)) { val id = awId(it); if (try { awm.getAppWidgetInfo(id) != null } catch (e: Exception) { false }) liveAppWidgets.add(id) }
+            items.retainAll { valid(it) }
+            stacks[sk] = items; stackSel[sk] = prefs.getInt("stksel_$sk", 0)
+        }
+        for (sk in stacks.keys.toList()) dissolveStack(sk)
         for (fk in folders.keys.toList()) dissolveIfNeeded(fk)
         for (k in pos.keys.toList()) if (!valid(k) || k in hidden || k in dock) pos.remove(k)
         resolveConflicts()
@@ -588,6 +601,8 @@ class MainActivity : Activity() {
             .putString("hidden", hidden.joinToString("\n")).putString("folders", folders.keys.joinToString("\n"))
             .remove("order")
         for ((k, f) in folders) e.putString("fname_$k", f.name).putString("fitems_$k", f.items.joinToString("\n"))
+        e.putString("stacks", stacks.keys.joinToString("\n"))
+        for ((k, items) in stacks) e.putString("stk_$k", items.joinToString("\n")).putInt("stksel_$k", stackSel[k] ?: 0)
         e.apply()
     }
 
@@ -774,6 +789,7 @@ class MainActivity : Activity() {
     // ========================================================
     // ウィジェット
     private fun widgetName(k: String): String {
+        if (isStack(k)) return "スタック"
         if (isAppWidget(k)) return try { awm.getAppWidgetInfo(awId(k))?.loadLabel(packageManager) ?: "ウィジェット" } catch (e: Exception) { "ウィジェット" }
         return typeName(wType(k))
     }
@@ -787,7 +803,8 @@ class MainActivity : Activity() {
         "battery" -> "このスマホのバッテリー残量を表示します。"
         else -> "よく使うAppをすぐに開けます。"
     }
-    private fun widgetSizes(k: String) = when {
+    private fun widgetSizes(k: String): List<String> = when {
+        isStack(k) -> (stacks[k] ?: emptyList()).map { widgetSizes(it) }.reduceOrNull { a, b -> a.intersect(b.toSet()).toList() } ?: listOf("s")
         isAppWidget(k) -> listOf("s", "m", "l")
         wType(k) == "siri" -> listOf("m", "l")
         else -> listOf("s", "m")
@@ -843,6 +860,7 @@ class MainActivity : Activity() {
     }
 
     private fun widgetBox(key: String): View {
+        if (isStack(key)) return stackBox(key)
         if (isAppWidget(key)) return appWidgetBox(key)
         val type = wType(key); val size = wSize(key)
         val content = widgetContent(type, size)
@@ -899,7 +917,67 @@ class MainActivity : Activity() {
         return box
     }
 
+    // スタックの1枚分の中身（編集用の飾りなし）
+    private fun stackChild(k: String): View {
+        val (wpx, hpx) = widgetPx(k)
+        if (isAppWidget(k)) {
+            val id = awId(k)
+            val info = try { awm.getAppWidgetInfo(id) } catch (e: Exception) { null } ?: return View(this)
+            val hv = hostViews.getOrPut(id) { awHost.createView(applicationContext, id, info) }
+            (hv.parent as? ViewGroup)?.removeView(hv)
+            val d = resources.displayMetrics.density
+            try { @Suppress("DEPRECATION") hv.updateAppWidgetSize(null, (wpx / d).toInt(), (hpx / d).toInt(), (wpx / d).toInt(), (hpx / d).toInt()) } catch (e: Exception) {}
+            return hv
+        }
+        val type = wType(k)
+        val content = widgetContent(type, wSize(k))
+        val glass = widgetGlass || type == "siri"
+        if (content is WidgetView) { content.light = isLight; content.font = font; content.glass = glass; widgets.add(content) }
+        val inner = FrameLayout(this)
+        inner.addView(content, FrameLayout.LayoutParams(-1, -1))
+        if (glass) inner.post { inner.background = Glass.Panel(inner, root, smallW * 0.14f) }
+        if (!editMode) inner.setOnClickListener { widgetTap(type) }
+        return inner
+    }
+
+    private fun stackBox(key: String): View {
+        val items = stacks[key]!!.filter { valid(it) }
+        val box = FrameLayout(this).apply { tag = key; clipChildren = false }
+        val sf = StackFrame(this)
+        roundClip(sf, smallW * 0.14f)
+        sf.count = items.size
+        sf.index = (stackSel[key] ?: 0).coerceIn(0, maxOf(0, items.size - 1))
+        sf.builder = { i -> stackChild(items[i]) }
+        sf.onIndex = { i -> stackSel[key] = i; prefs.edit().putInt("stksel_$key", i).apply() }
+        sf.editMode = editMode
+        box.addView(sf, FrameLayout.LayoutParams(-1, -1))
+        sf.start()
+        if (editMode) {
+            jiggle(sf)
+            box.addView(minusBadge { askRemoveWidget(key) }, FrameLayout.LayoutParams(dp(24), dp(24)).apply { leftMargin = -dp(8); topMargin = -dp(8) })
+            sf.setOnTouchListener(editTouch(key, null))
+        } else {
+            sf.onLong = { showWidgetMenu(key, sf) }
+        }
+        return box
+    }
+
+    // スタックに1枚しか残らなければ、ふつうのウィジェットに戻す
+    private fun dissolveStack(sk: String) {
+        val items = stacks[sk] ?: return
+        if (items.size > 1) return
+        val at = pos.remove(sk)
+        items.firstOrNull()?.let { if (at != null) pos[it] = at }
+        stacks.remove(sk); stackSel.remove(sk)
+    }
+
+    private fun deleteWidgetData(k: String) {
+        if (isAppWidget(k)) { val id = awId(k); try { awHost.deleteAppWidgetId(id) } catch (e: Exception) {}; hostViews.remove(id); liveAppWidgets.remove(id) }
+        if (isStack(k)) { stacks.remove(k)?.forEach { deleteWidgetData(it) }; stackSel.remove(k) }
+    }
+
     private fun removeWidget(key: String) {
+        deleteWidgetData(key)
         pos.remove(key)
         if (isAppWidget(key)) { val id = awId(key); try { awHost.deleteAppWidgetId(id) } catch (e: Exception) {}; hostViews.remove(id); liveAppWidgets.remove(id) }
         saveLayout(); buildAll()
@@ -914,14 +992,31 @@ class MainActivity : Activity() {
         val size = wSize(key)
         val items = mutableListOf<MItem>()
         val names = mapOf("s" to "小サイズにする", "m" to "中サイズにする", "l" to "大サイズにする")
+        fun resized(k: String, s: String) = k.split(":").toMutableList().also { it[2] = s }.joinToString(":")
         for (s in widgetSizes(key)) if (s != size) items.add(MItem(names[s]!!, "grid") {
-            val parts = key.split(":").toMutableList(); parts[2] = s
-            val nk = parts.joinToString(":")
+            val nk = resized(key, s)
+            if (isStack(key)) {
+                val list = stacks.remove(key)!!.map { resized(it, s) }.toMutableList()
+                stacks[nk] = list; stackSel[nk] = stackSel.remove(key) ?: 0
+            }
             val at = pos.remove(key) ?: Pos(0, 0, 0)
             placeForce(pos, nk, at); saveLayout(); buildAll()
         })
+        if (isStack(key)) {
+            items.add(MItem("表示中のウィジェットを外す", "minus") {
+                val list = stacks[key]
+                if (list != null && list.isNotEmpty()) {
+                    val i = (stackSel[key] ?: 0).coerceIn(0, list.size - 1)
+                    val out = list.removeAt(i)
+                    stackSel[key] = 0
+                    val at = pos[key] ?: Pos(0, 0, 0)
+                    pos[out] = firstFree(pos, at.p, sizeOf(out), at.r * 4 + at.c)
+                    dissolveStack(key); saveLayout(); buildAll()
+                }
+            })
+        }
         items.add(MItem("ホーム画面を編集", "grid") { setEdit(true) })
-        items.add(MItem("ウィジェットを削除", "minus", red = true) { askRemoveWidget(key) })
+        items.add(MItem(if (isStack(key)) "スタックを削除" else "ウィジェットを削除", "minus", red = true) { askRemoveWidget(key) })
         showMenu(anchor, null, listOf(items))
     }
 
@@ -1452,7 +1547,7 @@ class MainActivity : Activity() {
                     if (edgeSince == 0L) edgeSince = now
                     if (now - edgeSince > 260 && now - lastFlip > 650) flip(if (x < zone) -1 else 1)
                 } else edgeSince = 0L
-                if (isWidget(key)) track(key, x - dragHalfW + cw / 2, y - dragHalfH + cellH() / 2) else track(key, x, y)
+                if (isWidget(key)) track(key, x - dragHalfW + cw / 2, y - dragHalfH + cellH() / 2, x, y) else track(key, x, y)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val ai = e.actionIndex
@@ -1499,7 +1594,7 @@ class MainActivity : Activity() {
     }
 
     // 指の下を調べる
-    private fun track(key: String, x: Float, y: Float) {
+    private fun track(key: String, x: Float, y: Float, fx: Float = x, fy: Float = y) {
         var spot: String? = null
         var merge: String? = null
         var occupied = false
@@ -1520,18 +1615,29 @@ class MainActivity : Activity() {
                     // アイコンの上（ほぼ全体）に重ねたらフォルダ。ずらすのはふちのあたりだけ
                     if (abs(x - cx) < iconPx * 0.46f && abs(y - cy) < iconPx * 0.5f) merge = cover
                 }
+                // ウィジェットを、同じ大きさのウィジェット（スタック）の真ん中に重ねたらスタックにする
+                val fcol = ((fx - side) / cw).toInt().coerceIn(0, 3)
+                val frow = ((fy - gridTop()) / ch).toInt().coerceIn(0, 5)
+                val under = occupantAt(basePos, p, frow, fcol)
+                if (dragKeys.size == 1 && isWidget(key) && !isStack(key) && under != null && under != key && isWidget(under) && sizeOf(under) == sizeOf(key)) {
+                    val q = basePos[under]!!
+                    val (wpx, hpx) = widgetPx(under)
+                    val cx = side + q.c * cw + (cw - iconPx) / 2 + wpx / 2f
+                    val cy = gridTop() + q.r * ch + iconPad + hpx / 2f
+                    if (abs(fx - cx) < wpx * 0.3f && abs(fy - cy) < hpx * 0.3f) merge = under
+                }
                 if (merge == null) { spot = "h:$p:$row:$col"; occupied = cover != null }
             }
         }
         if (merge != mergeKey) {
-            mergeKey?.let { k -> findIcon(k)?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(150)?.start() }
+            mergeKey?.let { k -> popTarget(k, 1f) }
             mergeKey = merge; mergeSince = System.currentTimeMillis()
             if (merge != null) {
                 // 相手がずれていたら元に戻してから、ふくらませる
                 main.removeCallbacks(applyPending); pendingSpot = null
                 restoreOrig()
                 val k = merge
-                root.post { findIcon(k)?.animate()?.scaleX(1.18f)?.scaleY(1.18f)?.setDuration(180)?.start() }
+                root.post { popTarget(k, if (isWidget(k)) 1.05f else 1.18f) }
             }
         }
         if (merge != null) return
@@ -1590,6 +1696,26 @@ class MainActivity : Activity() {
         }
     }
 
+    // 重ねる相手を、ふくらませて見せる
+    private fun popTarget(k: String, s: Float) {
+        val cell = visibleCells().firstOrNull { it.tag == k } ?: return
+        val v: View? = if (isWidget(k)) (cell as? ViewGroup)?.getChildAt(0) else iconOf(cell)
+        v?.animate()?.scaleX(s)?.scaleY(s)?.setDuration(170)?.start()
+    }
+
+    // ウィジェットをウィジェットに重ねた：スタックを作る（スタックなら、いちばん上に入れる）
+    private fun mergeWidgets(k: String, target: String) {
+        pos.remove(k)
+        if (isStack(target)) { stacks[target]?.add(0, k); stackSel[target] = 0 }
+        else {
+            val sk = "k:${System.currentTimeMillis()}:${wSize(target)}"
+            stacks[sk] = mutableListOf(k, target); stackSel[sk] = 0
+            val at = pos.remove(target)
+            if (at != null) pos[sk] = at
+        }
+        saveLayout(); buildAll(full = false)
+    }
+
     private fun drop() {
         val keys = dragKeys.toList()
         if (keys.isEmpty()) return
@@ -1599,7 +1725,7 @@ class MainActivity : Activity() {
             mergeKey = null; pendingSpot = null
             dragView?.let { root.removeView(it) }
             dragKeys.clear(); root.dragHandler = null; pager.locked = false; dragView = null
-            mergeInto(keys, merge)
+            if (isWidget(merge)) mergeWidgets(keys.first(), merge) else mergeInto(keys, merge)
             return
         }
         pendingSpot?.let { applySpot(it) }
