@@ -113,12 +113,20 @@ class SettingsActivity : Activity() {
     // いまの画面を作り直す（値の表示を更新）
     private fun refresh() {
         val titles = stack.map { it.first }
+        // 作り直しても、いま見ている位置のまま（＋／−を押しても上に戻らない）
+        val scrolls = stack.map { (it.second as? ScrollView)?.scrollY ?: 0 }
         host.removeAllViews(); stack.clear()
         isLight = ThemeClock.isLight(this, prefs.getInt("theme", 2))
         styleWindow()
         for ((i, t) in titles.withIndex()) {
             val v = if (i == 0) buildTop() else pageFor(t) ?: continue
             push(t, v, animate = false)
+            val y = scrolls.getOrElse(i) { 0 }
+            if (y > 0 && v is ScrollView) v.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    v.viewTreeObserver.removeOnPreDrawListener(this); v.scrollTo(0, y); return true
+                }
+            })
             if (i < titles.size - 1) { v.translationX = -host.width * 0.3f; v.alpha = 0.6f }
         }
     }

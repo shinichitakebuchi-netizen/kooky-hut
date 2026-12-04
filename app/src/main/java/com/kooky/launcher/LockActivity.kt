@@ -91,6 +91,7 @@ class LockActivity : Activity() {
 
     // 選べるもの
     private val FONT_NAMES = listOf("標準", "細め", "ふつう", "明朝")
+    private val TALL = listOf(1f, 1.3f, 1.6f, 2f)
     private val COLORS = listOf(Color.WHITE, Color.parseColor("#FFE58A"), Color.parseColor("#FFB0B8"), Color.parseColor("#A8D8FF"),
         Color.parseColor("#B5F2C8"), Color.parseColor("#D8BCFF"), Color.parseColor("#FFC285"), Color.parseColor("#1C1C1E"))
     private val INLINE = listOf("date" to "日付のみ", "weather" to "天気", "battery" to "バッテリー", "alarm" to "次のアラーム", "event" to "次の予定")
@@ -344,7 +345,11 @@ class LockActivity : Activity() {
     private fun applyClockStyle() {
         val col = COLORS[prefs.getInt("lk_color", 0).coerceIn(0, COLORS.size - 1)]
         clock.typeface = fontFor(prefs.getInt("lk_font", 0))
-        clock.textSize = if (prefs.getBoolean("lk_big", false) && prefs.getString("lk_widgets", "battery,weather,date")!!.isEmpty()) 120f else 96f
+        val base = if (prefs.getBoolean("lk_big", false) && prefs.getString("lk_widgets", "battery,weather,date")!!.isEmpty()) 120f else 96f
+        // 縦に伸ばす（iOS 26 の背の高い時計）：文字を大きくして、横だけ元の幅に縮める
+        val tall = TALL[prefs.getInt("lk_tall", 0).coerceIn(0, TALL.size - 1)]
+        clock.textSize = base * tall
+        clock.textScaleX = 1f / tall
         clock.setTextColor(col)
         clock.letterSpacing = -0.03f
         dateLine.setTextColor(if (col == COLORS.last()) col else Color.argb(235, Color.red(col), Color.green(col), Color.blue(col)))
@@ -486,7 +491,7 @@ class LockActivity : Activity() {
 
     // ========================================================
     // カスタマイズ
-    private val keys = listOf("lk_font", "lk_color", "lk_big", "lk_inline", "lk_widgets", "lk_wall", "lk_wall_uri", "lk_dim")
+    private val keys = listOf("lk_font", "lk_color", "lk_big", "lk_tall", "lk_inline", "lk_widgets", "lk_wall", "lk_wall_uri", "lk_dim")
 
     // 鍵がかかっているときは、先にロック解除してから（iPhone も顔認証のあとで編集）
     private fun requestEdit() {
@@ -612,6 +617,11 @@ class LockActivity : Activity() {
             val big = prefs.getBoolean("lk_big", false)
             box.addView(chipRow(listOf(chip("標準", !big) { prefs.edit().putBoolean("lk_big", false).apply(); applyClockStyle(); openClockSheet() },
                 chip("大きい", big) { prefs.edit().putBoolean("lk_big", true).apply(); applyClockStyle(); openClockSheet() })))
+            box.addView(label("縦の長さ"))
+            val tsel = prefs.getInt("lk_tall", 0)
+            box.addView(chipRow(listOf("標準", "少し", "長い", "最大").mapIndexed { i, n ->
+                chip(n, i == tsel) { prefs.edit().putInt("lk_tall", i).apply(); applyClockStyle(); openClockSheet() }
+            }))
         }
     }
 
