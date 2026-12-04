@@ -201,6 +201,7 @@ class MainActivity : Activity() {
         statusBar = StatusBarView(this).apply { font = this@MainActivity.font; showPct = prefs.getBoolean("bar_pct", false) }
         root.addView(statusBar)
         setContentView(root)
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEdgeGestures() }
         setupWindow()
         layoutChrome()
 
@@ -1958,6 +1959,7 @@ class MainActivity : Activity() {
         closeOverlay(fast = true)
         overlay = v; onOverlayClosed = closed
         root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        updateEdgeGestures()
         statusBar.bringToFront()
         v.alpha = 0f; v.animate().alpha(1f).setDuration(180).start()
         if (blur) setBlur(true)
@@ -1966,11 +1968,21 @@ class MainActivity : Activity() {
     private fun closeOverlay(fast: Boolean = false) {
         val v = overlay ?: return
         overlay = null; imeTarget = null
+        updateEdgeGestures()
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(root.windowToken, 0)
         if (fast) root.removeView(v) else v.animate().alpha(0f).setDuration(160).withEndAction { root.removeView(v) }.start()
         setBlur(false)
         val cb = onOverlayClosed; onOverlayClosed = null
         cb?.invoke()
+    }
+
+    // ホーム画面では、左右の端からはらっても Android の「戻る」を出さない（ページ送りを優先）
+    // ホームアプリは 200dp の上限なしで、端全体を外せる。フォルダや検索を開いているときは「戻る」で閉じられるように戻す
+    private fun updateEdgeGestures() {
+        if (Build.VERSION.SDK_INT < 29 || !::root.isInitialized) return
+        val w = root.width; val h = root.height
+        root.systemGestureExclusionRects = if (overlay == null && w > 0)
+            listOf(android.graphics.Rect(0, 0, dp(48), h), android.graphics.Rect(w - dp(48), 0, w, h)) else emptyList()
     }
 
     private fun hairline(color: Int) = View(this).apply { setBackgroundColor(color) }
