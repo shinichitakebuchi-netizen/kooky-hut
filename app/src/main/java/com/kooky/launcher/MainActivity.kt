@@ -1665,19 +1665,33 @@ class MainActivity : Activity() {
         }
         zoomView?.let { root.removeView(it) }
         zoomView = z
+        // 後ろのホームを少し暗く
+        val dim = dimView ?: View(this).apply { setBackgroundColor(Color.BLACK) }.also { dimView = it }
+        (dim.parent as? ViewGroup)?.removeView(dim)
+        root.addView(dim, FrameLayout.LayoutParams(-1, -1)); dim.alpha = 0f
         root.addView(z, FrameLayout.LayoutParams(-1, -1))
         statusBar.bringToFront()
-        for (v in listOf(pager, dockView, pill)) v.animate().scaleX(1.12f).scaleY(1.12f).alpha(0f).setDuration(300).setInterpolator(ease).withLayer().start()
+        from.visibility = View.INVISIBLE
+        // 開く：アプリの板がアイコンからふわっと広がる。ホームは少し奥へ（前へ寄って見える）
+        val spring = Spring(0.9f, 7.2f)
+        for (v in listOf(pager, dockView, pill)) v.animate().scaleX(1.1f).scaleY(1.1f).setDuration(460).setInterpolator(spring).withLayer().start()
         var started = false
         ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 330; interpolator = ease
+            duration = 460; interpolator = spring
             addUpdateListener {
-                z.k = it.animatedValue as Float
-                if (!started && it.animatedFraction > 0.6f) { started = true; startApp(app, Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())) }
+                val k = it.animatedValue as Float
+                z.k = k
+                z.iconAlpha = 1f - (it.animatedFraction / 0.38f)
+                dim.alpha = 0.28f * it.animatedFraction
+                if (!started && it.animatedFraction > 0.72f) { started = true; startApp(app, Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())) }
             }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) { from.visibility = View.VISIBLE }
+            })
             start()
         }
     }
+    private var dimView: View? = null
 
     private fun startApp(app: App, bounds: Rect?) {
         try {
@@ -1696,6 +1710,7 @@ class MainActivity : Activity() {
 
     private fun resetHome() {
         zoomView?.let { root.removeView(it) }; zoomView = null
+        dimView?.let { root.removeView(it) }
         for (v in listOf(pager, dockView, pill)) { v.animate().cancel(); v.scaleX = 1f; v.scaleY = 1f; v.alpha = 1f }
         updateChrome(pager.current.toFloat())
     }
@@ -1705,18 +1720,32 @@ class MainActivity : Activity() {
         if (!returning || z == null) { returning = false; resetHome(); return }
         returning = false
         val target = lastKey?.let { findIcon(it) }
-        if (target != null) { z.from = target.iconRect(root); target.visibility = View.INVISIBLE }
-        else { val cx = root.width / 2f; val cy = root.height / 2f; z.from = RectF(cx - iconPx / 2f, cy - iconPx / 2f, cx + iconPx / 2f, cy + iconPx / 2f) }
+        // アイコンの「ホームでの位置」（ホームは拡大されているので、元の大きさでの位置を計算）
+        val home0 = target?.let { Glass.offsetOf(it, root) }
+        if (target != null && home0 != null) {
+            val l = home0[0] + target.pad; val t = home0[1] + target.pad
+            z.from = RectF(l, t, l + target.iconPx, t + target.iconPx); target.visibility = View.INVISIBLE
+        } else { val cx = root.width / 2f; val cy = root.height / 2f; z.from = RectF(cx - iconPx / 2f, cy - iconPx / 2f, cx + iconPx / 2f, cy + iconPx / 2f) }
+        val dim = dimView
+        // 戻る：板がアイコンへふわっと縮んで、少し弾んで止まる。ホームは手前から元の大きさへ
+        val spring = Spring(0.72f, 7.6f)
         for (v in listOf(pager, dockView, pill)) {
-            v.scaleX = 1.12f; v.scaleY = 1.12f; v.alpha = 0f
-            v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(380).setInterpolator(ease).withLayer().start()
+            v.scaleX = 1.1f; v.scaleY = 1.1f; v.alpha = 1f
+            v.animate().scaleX(1f).scaleY(1f).setDuration(560).setInterpolator(Spring(0.9f, 7.2f)).withLayer().start()
         }
-        ValueAnimator.ofFloat(1f, 0f).apply {
-            duration = 380; interpolator = ease
-            addUpdateListener { z.k = it.animatedValue as Float; if (it.animatedFraction > 0.75f) z.alpha = (1 - it.animatedFraction) * 4 }
+        z.k = 1f; z.iconAlpha = 0f; z.alpha = 1f
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 560; interpolator = spring
+            addUpdateListener {
+                val s = it.animatedValue as Float
+                z.k = 1f - s
+                z.iconAlpha = ((s - 0.35f) / 0.4f)
+                dim?.alpha = 0.28f * (1f - it.animatedFraction)
+            }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: Animator) {
                     root.removeView(z); if (zoomView === z) zoomView = null
+                    dim?.let { root.removeView(it) }
                     target?.visibility = View.VISIBLE
                     updateChrome(pager.current.toFloat())
                 }

@@ -173,23 +173,37 @@ class ZoomView(context: Context) : View(context) {
     var k = 0f
         set(v) { field = v; invalidate() }
     var startRadius = 0f
+    var iconAlpha = 1f       // 板の上のアイコンの濃さ（開くときは消え、戻るときは現れる）
     private val d = resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        // k=0 でアイコンの形、k=1 で画面いっぱい（ばねで 0 より小さく／1 より大きくなることもある）
         val l = from.left * (1 - k); val t = from.top * (1 - k)
         val r = from.right + (w - from.right) * k; val b = from.bottom + (h - from.bottom) * k
-        val rad = startRadius + (44f * d - startRadius) * k
+        if (r - l < 2f) return
+        val rad = (startRadius + (44f * d - startRadius) * k.coerceIn(0f, 1f)).coerceAtMost(minOf(r - l, b - t) / 2)
         p.color = color; p.alpha = 255
         c.drawRoundRect(l, t, r, b, rad, rad, p)
         val ic = icon ?: return
-        val a = (1f - k * 1.7f).coerceIn(0f, 1f)
-        if (a <= 0f) return
-        val s = from.width() * (1 + k * 0.9f)
+        if (iconAlpha <= 0.01f) return
+        // アイコンは板の真ん中で、少しふくらむ
+        val s = from.width() * (1 + 0.8f * k)
         val cx = (l + r) / 2; val cy = (t + b) / 2
-        p.alpha = (a * 255).toInt()
+        p.alpha = (iconAlpha.coerceIn(0f, 1f) * 255).toInt()
         c.drawBitmap(ic, null, RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2), p)
+    }
+}
+
+// ばね（iOS のアニメーションのような、ふわっと止まる動き）
+// damping：1 に近いほど揺れない／speed：大きいほど速く落ち着く
+class Spring(private val damping: Float, private val speed: Float) : android.view.animation.Interpolator {
+    override fun getInterpolation(t: Float): Float {
+        val z = damping.toDouble(); val w = speed.toDouble()
+        val wd = w * kotlin.math.sqrt(1 - z * z)
+        val e = kotlin.math.exp(-z * w * t)
+        return (1 - e * (kotlin.math.cos(wd * t) + z * w / wd * kotlin.math.sin(wd * t))).toFloat()
     }
 }
 
