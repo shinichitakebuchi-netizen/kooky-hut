@@ -82,6 +82,9 @@ object Glass {
         return b
     }
 
+    // 画面の写しをぼかす（メニューやフォルダの後ろ用）
+    fun blurSnapshot(src: Bitmap): Bitmap = makeBlur(src)
+
     // ちゃんとしたぼかし：半分ずつ縮めて（色が平均される）1/8 にしてから、ならし（ボックスぼかし）を3回
     // 小さいまま持っておき、描くときになめらかに引き伸ばす
     private fun makeBlur(src: Bitmap): Bitmap {

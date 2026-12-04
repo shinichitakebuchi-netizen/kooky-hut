@@ -58,6 +58,9 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private lateinit var wm: WindowManager
     private var view: IslandView? = null
     private var lp: WindowManager.LayoutParams? = null
+    // さわる専用の透明な窓（島の形ぴったり）。描く窓とは別にして、形が変わっても絵がずれないようにする
+    private var touchView: View? = null
+    private var tlp: WindowManager.LayoutParams? = null
     private var font: Typeface = Typeface.DEFAULT
     private fun d(v: Float) = v * resources.displayMetrics.density
 
@@ -124,6 +127,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         try { prefs.unregisterOnSharedPreferenceChangeListener(this) } catch (e: Exception) {}
         try { unregisterReceiver(rx) } catch (e: Exception) {}
         try { view?.let { wm.removeView(it) } } catch (e: Exception) {}
+        try { touchView?.let { wm.removeView(it) } } catch (e: Exception) {}
         try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (e: Exception) {}
         controller?.unregisterCallback(mediaCb)
         NotificationService.islandArrive = null; NotificationService.islandChange = null
@@ -349,18 +353,57 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             title = "HutIsland"
         }
         lp = p
-        setWindow(false, touchable = false, around = idleRect())
+        setWindow(false, touchable = false)
         try { wm.addView(v, p) } catch (e: Exception) { view = null }
         cur.set(idleRect())
+        // さわる窓
+        val tv = object : View(this) {
+            override fun onTouchEvent(e: MotionEvent): Boolean {
+                val iv = view ?: return false
+                val dx = ((tlp?.x ?: 0) - (lp?.x ?: 0)).toFloat(); val dy = ((tlp?.y ?: 0) - (lp?.y ?: 0)).toFloat()
+                e.offsetLocation(dx, dy)
+                val r = iv.handle(e)
+                e.offsetLocation(-dx, -dy)
+                return r
+            }
+        }
+        val t = WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            if (Build.VERSION.SDK_INT >= 30) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            title = "HutIslandTouch"
+        }
+        tlp = t; touchView = tv
+        try { wm.addView(tv, t) } catch (e: Exception) { touchView = null }
+    }
+
+    // さわれる範囲（null＝さわれない）
+    private var touchRect: RectF? = null
+    private fun setTouch(r0: RectF?) {
+        val t = tlp ?: return
+        if (r0 == touchRect || (r0 != null && touchRect != null && r0 == touchRect)) return
+        touchRect = r0?.let { RectF(it) }
+        if (r0 == null) { t.flags = t.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE; t.width = 1; t.height = 1 }
+        else {
+            val r = RectF(r0).apply { inset(-d(4f), -d(4f)) }
+            t.flags = t.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            t.x = r.left.toInt(); t.y = maxOf(0, r.top.toInt()); t.width = r.width().toInt().coerceAtLeast(1); t.height = (r.bottom - t.y).toInt().coerceAtLeast(1)
+        }
+        try { touchView?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, t) } } catch (e: Exception) {}
     }
 
     private fun setWindow(big: Boolean, touchable: Boolean, around: RectF? = null) {
         val p = lp ?: return
         bigWindow = big
         val r = if (big) RectF(0f, 0f, screenW().toFloat(), mediaRect().bottom + d(16f))
-            else RectF(around ?: idleRect()).apply { inset(-d(8f), 0f); top = 0f; bottom += d(8f) }
+            else RectF(0f, 0f, screenW().toFloat(), idleRect().bottom + d(10f))
+        if (!big && p.height == r.height().toInt() && p.width == r.width().toInt() && (p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)) return
         p.x = r.left.toInt(); p.y = 0; p.width = r.width().toInt().coerceAtLeast(1); p.height = r.height().toInt().coerceAtLeast(1)
-        p.flags = if (touchable) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        p.flags = if (big && touchable) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         try { view?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, p) } } catch (e: Exception) {}
         view?.invalidate()
     }
@@ -407,8 +450,8 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val big = m == Mode.MEDIA || m == Mode.BANNER || m == Mode.LIVEX
         val touch = big || m == Mode.COMPACT
         val withBubble = { r: RectF -> if (m == Mode.COMPACT && temp == null && secondary != null) RectF(r).apply { union(bubbleRect(r)) } else r }
-        if (big) setWindow(true, touch)
-        else if (!bigWindow) setWindow(false, touch, withBubble(RectF(cur).apply { union(target) }))
+        if (big) { setWindow(true, touch); setTouch(null) }
+        else if (m == Mode.COMPACT) setTouch(withBubble(RectF(target))) else setTouch(null)
         if (prev == Mode.HIDDEN && m != Mode.HIDDEN) cur.set(idleRect())
         val from = RectF(cur)
         val oldMode = drawMode; val oldId = drawId
@@ -428,7 +471,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: Animator) {
                     drawMode = m; drawId = id; contentAlpha = 1f
-                    if (!big) setWindow(false, touch, withBubble(RectF(target)))
+                    if (!big) setWindow(false, false)
                     v.invalidate()
                 }
             })
@@ -442,7 +485,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             val moving = drawMode == Mode.COMPACT || drawMode == Mode.MEDIA || drawMode == Mode.LIVEX
             if (moving) view?.invalidate()
             if (SystemClock.uptimeMillis() % 4000 < 70) refreshControllers()
-            main.postDelayed(this, if (moving) 60L else 500L)
+            main.postDelayed(this, if (moving) 250L else 500L)
         }
     }
 
@@ -513,6 +556,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 else -> {}
             }
             c.restore()
+            if (playing && (drawMode == Mode.MEDIA || (drawMode == Mode.COMPACT && primary?.kind == "music" && !drawId.startsWith("temp:")) || secondary?.kind == "music")) postInvalidateOnAnimation()
         }
 
         private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, a: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT, maxW: Float = 0f) {
@@ -698,7 +742,9 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             else tri(cx + d(2f), cy, d(24f), 1)
         }
 
-        override fun onTouchEvent(e: MotionEvent): Boolean {
+        override fun onTouchEvent(e: MotionEvent): Boolean = handle(e)
+
+        fun handle(e: MotionEvent): Boolean {
             val pill = local(cur)
             val bubble = if (mode == Mode.COMPACT && temp == null && secondary != null) bubbleRect(pill) else null
             val expanded = mode == Mode.MEDIA || mode == Mode.BANNER || mode == Mode.LIVEX

@@ -226,7 +226,7 @@ class MainActivity : Activity() {
                 }
             })
         }
-        NotificationService.onChange = { runOnUiThread { if (showBadges && overlay == null && !root.dragging && !editMode) buildAll() } }
+        NotificationService.onChange = { runOnUiThread { if (showBadges) updateBadges() } }
         la.registerCallback(appsCallback, main)
         loadApps()
         Weather.load(this) { updateWeather() }
@@ -655,32 +655,56 @@ class MainActivity : Activity() {
         blurLayer.alpha = 1 - a
     }
 
-    private var blurAmt = 0f
-    private var blurAnim: ValueAnimator? = null
+    private var blurSnap: ImageView? = null
+    private var blurToken = 0
     private fun setBlur(on: Boolean) {
-        if (Build.VERSION.SDK_INT < 31) return
-        blurAnim?.cancel()
-        blurAnim = ValueAnimator.ofFloat(blurAmt, if (on) dpf(24f) else 0f).apply {
-            duration = if (on) 240 else 200
-            addUpdateListener {
-                blurAmt = it.animatedValue as Float
-                home.setRenderEffect(if (blurAmt < 0.5f) null else RenderEffect.createBlurEffect(blurAmt, blurAmt, Shader.TileMode.CLAMP))
-            }
-            start()
+        val token = ++blurToken
+        if (!on) {
+            blurSnap?.let { v -> blurSnap = null; v.animate().alpha(0f).setDuration(180).withEndAction { root.removeView(v) }.start() }
+            return
         }
+        val w = root.width / 2; val h = root.height / 2
+        if (w <= 0 || h <= 0) return
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        try {
+            android.view.PixelCopy.request(window, bmp, { res ->
+                if (res != android.view.PixelCopy.SUCCESS || token != blurToken) return@request
+                val ov = overlay ?: return@request
+                val b = Glass.blurSnapshot(bmp)
+                blurSnap?.let { root.removeView(it) }
+                val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; setImageBitmap(b); alpha = 0f }
+                val idx = root.indexOfChild(ov).coerceAtLeast(0)
+                root.addView(iv, idx, FrameLayout.LayoutParams(-1, -1))
+                blurSnap = iv
+                iv.animate().alpha(1f).setDuration(200).start()
+            }, main)
+        } catch (e: Exception) {}
+    }
+
+    // 通知の数だけ書きかえる（ページは作り直さない）
+    private fun updateBadges() {
+        fun walk(v: View) {
+            if (v.tag is String) { iconOf(v)?.let { val n = badgeFor(v.tag as String); if (it.badge != n) { it.badge = n; it.invalidate() } }; return }
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        for (i in 0 until pager.childCount) walk(pager.getChildAt(i))
+        walk(dockView)
     }
 
     // ========================================================
     // ページを作る
     private fun cancelJiggles() { jiggles.forEach { it.cancel() }; jiggles.clear() }
 
-    private fun buildAll() {
+    private val todayWidgets = mutableListOf<WidgetView>()
+
+    private fun buildAll(full: Boolean = true) {
         if (root.width == 0 || apps.isEmpty()) return
         val oldHome = homePages
         val keep = if (!firstBuildDone) firstHome else pager.current
         cancelJiggles()
-        pager.removeAllViews()
-        widgets.clear()
+        val partial = !full && firstBuildDone && pager.childCount >= 2
+        if (partial) { pager.removeViews(1, pager.childCount - 2); widgets.clear(); widgets.addAll(todayWidgets) }
+        else { pager.removeAllViews(); widgets.clear() }
         val n = maxPage(pos.filterKeys { valid(it) && it !in hidden }) + 1
         val list = MutableList(n) { mutableListOf<Place>() }
         for ((k, q) in pos) {
@@ -689,9 +713,14 @@ class MainActivity : Activity() {
         }
         pages = list
         homePages = n + if (editMode) 1 else 0
-        pager.addView(buildToday())
-        for (p in 0 until homePages) pager.addView(buildHomePage(pages.getOrElse(p) { emptyList() }))
-        pager.addView(buildLibrary())
+        if (partial) {
+            for (p in 0 until homePages) pager.addView(buildHomePage(pages.getOrElse(p) { emptyList() }), 1 + p)
+        } else {
+            pager.addView(buildToday())
+            todayWidgets.clear(); todayWidgets.addAll(widgets)
+            for (p in 0 until homePages) pager.addView(buildHomePage(pages.getOrElse(p) { emptyList() }))
+            pager.addView(buildLibrary())
+        }
         buildDock()
         val target = when {
             keep <= 0 -> 0
@@ -1190,6 +1219,7 @@ class MainActivity : Activity() {
         val slop = dp(9)
         val lp = Runnable {
             longFired = true; iv.isPressed = false
+            iv.parent?.requestDisallowInterceptTouchEvent(true)
             iv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             showItemMenu(key, iv, inFolder)
         }
@@ -1244,7 +1274,7 @@ class MainActivity : Activity() {
         if (editMode == on) return
         editMode = on
         if (!on) { compactPages(); saveLayout() }
-        buildAll()
+        buildAll(full = false)
     }
 
     private fun showEditMenu() {
@@ -1541,7 +1571,7 @@ class MainActivity : Activity() {
     private fun rebuildKeepingDrag() {
         val old = HashMap<String, Pair<Float, Float>>()
         for (c in visibleCells()) { val a = IntArray(2); c.getLocationInWindow(a); old[c.tag as String] = a[0].toFloat() to a[1].toFloat() }
-        buildAll()
+        buildAll(full = false)
         hideDragged()
         root.post {
             for (c in visibleCells()) {
@@ -1637,7 +1667,7 @@ class MainActivity : Activity() {
         zoomView = z
         root.addView(z, FrameLayout.LayoutParams(-1, -1))
         statusBar.bringToFront()
-        for (v in listOf(pager, dockView, pill)) v.animate().scaleX(1.12f).scaleY(1.12f).alpha(0f).setDuration(300).setInterpolator(ease).start()
+        for (v in listOf(pager, dockView, pill)) v.animate().scaleX(1.12f).scaleY(1.12f).alpha(0f).setDuration(300).setInterpolator(ease).withLayer().start()
         var started = false
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 330; interpolator = ease
@@ -1679,7 +1709,7 @@ class MainActivity : Activity() {
         else { val cx = root.width / 2f; val cy = root.height / 2f; z.from = RectF(cx - iconPx / 2f, cy - iconPx / 2f, cx + iconPx / 2f, cy + iconPx / 2f) }
         for (v in listOf(pager, dockView, pill)) {
             v.scaleX = 1.12f; v.scaleY = 1.12f; v.alpha = 0f
-            v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(380).setInterpolator(ease).start()
+            v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(380).setInterpolator(ease).withLayer().start()
         }
         ValueAnimator.ofFloat(1f, 0f).apply {
             duration = 380; interpolator = ease
@@ -1955,7 +1985,7 @@ class MainActivity : Activity() {
                 val a = IntArray(2); col.getLocationInWindow(a); val b = IntArray(2); root.getLocationInWindow(b)
                 col.pivotX = r.centerX() - (a[0] - b[0]); col.pivotY = r.centerY() - (a[1] - b[1])
                 col.scaleX = 0.25f; col.scaleY = 0.25f
-                col.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(ease).start()
+                col.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(ease).withLayer().start()
             }
         } else { col.scaleX = 0.9f; col.scaleY = 0.9f; col.animate().scaleX(1f).scaleY(1f).setDuration(220).start() }
     }
@@ -2222,15 +2252,37 @@ class MainActivity : Activity() {
 
     private fun libTouch(key: String, iv: IconView): View.OnTouchListener {
         var longFired = false; var moved = false; var dx = 0f; var dy = 0f
-        val lp = Runnable { longFired = true; iv.isPressed = false; iv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); showItemMenu(key, iv, null, fromLibrary = true) }
+        val lp = Runnable {
+            longFired = true; iv.isPressed = false
+            iv.parent?.requestDisallowInterceptTouchEvent(true)
+            iv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); showItemMenu(key, iv, null, fromLibrary = true)
+        }
         return View.OnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; longFired = false; moved = false; iv.isPressed = true; iv.postDelayed(lp, 420) }
-                MotionEvent.ACTION_MOVE -> if (hypot(e.rawX - dx, e.rawY - dy) > dp(9)) { iv.removeCallbacks(lp); moved = true; iv.isPressed = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dist = hypot(e.rawX - dx, e.rawY - dy)
+                    if (!longFired && dist > dp(9)) { iv.removeCallbacks(lp); moved = true; iv.isPressed = false }
+                    if (longFired && dist > dp(14) && dragKeys.isEmpty() && !onHome(key) && key in apps) dragFromLibrary(key, e)
+                }
                 MotionEvent.ACTION_UP -> { iv.removeCallbacks(lp); iv.isPressed = false; if (!moved && !longFired) launch(key, null) }
                 MotionEvent.ACTION_CANCEL -> { iv.removeCallbacks(lp); iv.isPressed = false }
             }
             true
+        }
+    }
+
+    // App ライブラリから掴んでホームへ：いちばん後ろのホームのページへ移って、そのまま置ける
+    private fun dragFromLibrary(key: String, e: MotionEvent) {
+        startDrag(key, e)
+        main.post {
+            closeOverlay(fast = true)
+            hidden.remove(key)
+            editMode = true
+            snapshotBase(recapture = true)
+            buildAll(full = false)
+            pager.snapTo(firstHome + maxOf(0, maxPage(pos)))
+            main.postDelayed({ hideDragged() }, 400)
         }
     }
 

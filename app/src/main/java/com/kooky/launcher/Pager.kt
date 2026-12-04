@@ -49,7 +49,8 @@ class Pager(context: Context) : ViewGroup(context) {
         val w = width
         if (w == 0) { current = p; return }
         if (animate) {
-            scroller.startScroll(scrollX, 0, p * w - scrollX, 0, 380)
+            val dist = abs(p * w - scrollX).toFloat() / w
+            scroller.startScroll(scrollX, 0, p * w - scrollX, 0, (230 + 170 * dist.coerceAtMost(1f)).toInt())
             postInvalidateOnAnimation()
         } else scrollTo(p * w, 0)
         if (p != current) { current = p; onPageChanged?.invoke(p) }
