@@ -16,6 +16,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
@@ -31,6 +35,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.CalendarContract
+import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.text.TextUtils
 import android.view.Gravity
@@ -53,6 +58,12 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.abs
+import java.io.File
+import java.util.concurrent.TimeUnit
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 
 // ===== iPhone 風のロック画面 =====
 // Android 本来のロック画面（PIN・指紋）の上に重ねて出す。上にはらうと、本来のロック解除へ進む
@@ -77,11 +88,15 @@ class LockActivity : Activity() {
     private lateinit var content: FrameLayout
     private lateinit var statusBar: StatusBarView
     private lateinit var dateLine: TextView
-    private lateinit var clock: TextView
+    private lateinit var clock: LockClock
     private lateinit var widgetRow: LinearLayout
     private lateinit var notifCol: LinearLayout
-    private lateinit var flashBtn: View
-    private lateinit var camBtn: View
+    private var flashBtn: View? = null
+    private lateinit var ctlL: FrameLayout
+    private lateinit var ctlR: FrameLayout
+    private lateinit var bottomWidgets: FrameLayout
+    private var filterName: TextView? = null
+    private var filterDots: View? = null
     private var editBar: View? = null
     private var sheet: View? = null
     private var editing = false
@@ -98,6 +113,10 @@ class LockActivity : Activity() {
     private val INLINE = listOf("date" to "日付のみ", "weather" to "天気", "battery" to "バッテリー", "alarm" to "次のアラーム", "event" to "次の予定")
     private val WIDGETS = listOf("battery" to "バッテリー", "weather" to "天気", "date" to "日付", "alarm" to "アラーム", "event" to "次の予定（横長）", "weatherw" to "天気（横長）")
     private fun slots(k: String) = if (k == "event" || k == "weatherw") 2 else 1
+    // 写真の色味（iOS の「写真スタイル」のかわり。編集中に左右にはらって切り替え）
+    private val FILTERS = listOf("ナチュラル", "鮮やか", "暖かい", "涼しい", "白黒", "セピア", "デュオトーン", "カラーウォッシュ")
+    // 左下・右下のボタン
+    private val CONTROLS = listOf("flash" to "ライト", "camera" to "カメラ", "timer" to "タイマー", "calc" to "計算機", "recorder" to "ボイスメモ", "none" to "なし")
 
     // ========================================================
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -192,7 +211,17 @@ class LockActivity : Activity() {
                 return false
             }
             override fun onTouchEvent(e: MotionEvent): Boolean {
-                if (editing) return true
+                if (editing) {
+                    // 編集中：写真のところを左右にはらうと色味が変わる
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> { sx = e.x; sy = e.y }
+                        MotionEvent.ACTION_UP -> {
+                            val dx = e.x - sx
+                            if (sheet == null && abs(dx) > dp(60) && abs(dx) > abs(e.y - sy) * 1.5f) shiftFilter(if (dx < 0) 1 else -1)
+                        }
+                    }
+                    return true
+                }
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> { sy = e.y; sx = e.x; removeCallbacks(longR); postDelayed(longR, 550); return true }
                     MotionEvent.ACTION_MOVE -> {
@@ -223,19 +252,23 @@ class LockActivity : Activity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         dateLine = TextView(this).apply { textSize = 19f; setTypeface(font, Typeface.BOLD); gravity = Gravity.CENTER; setPadding(dp(12), dp(2), dp(12), dp(2)); setShadowLayer(dpf(6f), 0f, 0f, Color.argb(50, 0, 0, 0)) }
         top.addView(dateLine, LinearLayout.LayoutParams(-2, -2))
-        clock = TextView(this).apply { gravity = Gravity.CENTER; includeFontPadding = false; setPadding(dp(12), 0, dp(12), dp(4)); setShadowLayer(dpf(10f), 0f, 0f, Color.argb(45, 0, 0, 0)) }
-        top.addView(clock, LinearLayout.LayoutParams(-2, -2).apply { topMargin = -dp(2) })
+        clock = LockClock(this).apply { fgMatrix = { depthMatrix() } }
+        top.addView(clock, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
         widgetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(8), dp(6), dp(8), dp(6)); minimumHeight = dp(74); minimumWidth = dp(300) }
         top.addView(widgetRow, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
         content.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = statusH + dp(26) })
 
+        bottomWidgets = FrameLayout(this)
+        content.addView(bottomWidgets, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = navH + dp(112) })
         notifCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(notifCol, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), navH + dp(118)) })
 
-        flashBtn = roundButton("flash") { toggleTorch() }
-        camBtn = roundButton("camera") { openCamera() }
-        content.addView(flashBtn, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(44), 0, 0, navH + dp(40)) })
-        content.addView(camBtn, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(44), navH + dp(40)) })
+        ctlL = FrameLayout(this).apply { clipChildren = false }
+        ctlR = FrameLayout(this).apply { clipChildren = false }
+        content.addView(ctlL, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(38), 0, 0, navH + dp(34)) })
+        content.addView(ctlR, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(38), navH + dp(34)) })
+        buildControls()
+        placeWidgetRow()
         setContentView(root)
         applyWallpaper()
         applyClockStyle()
@@ -258,6 +291,17 @@ class LockActivity : Activity() {
                 path.lineTo(r - r * 0.14f, r * 1.05f); path.lineTo(r - r * 0.28f, r * 0.8f); path.close()
                 c.drawPath(path, p)
                 c.drawLine(r - r * 0.28f, r * 0.8f, r + r * 0.28f, r * 0.8f, p)
+            } else if (kind == "timer") {
+                c.drawCircle(r, r * 1.06f, r * 0.42f, p)
+                c.drawLine(r, r * 1.06f, r, r * 0.8f, p); c.drawLine(r, r * 1.06f, r * 1.2f, r * 1.18f, p)
+                c.drawLine(r * 0.86f, r * 0.5f, r * 1.14f, r * 0.5f, p)
+            } else if (kind == "calc") {
+                c.drawRoundRect(r * 0.62f, r * 0.5f, r * 1.38f, r * 1.5f, r * 0.12f, r * 0.12f, p)
+                c.drawLine(r * 0.78f, r * 0.74f, r * 1.22f, r * 0.74f, p)
+                p.style = Paint.Style.FILL
+                for (yy in 0..1) for (xx in 0..1) c.drawCircle(r * (0.84f + xx * 0.32f), r * (1.04f + yy * 0.26f), r * 0.06f, p)
+            } else if (kind == "recorder") {
+                Ios.glyph(c, "mic", r * 0.55f, r * 0.55f, r * 0.9f, ink)
             } else {
                 c.drawRoundRect(r * 0.5f, r * 0.72f, r * 1.5f, r * 1.42f, r * 0.12f, r * 0.12f, p)
                 c.drawCircle(r, r * 1.07f, r * 0.2f, p)
@@ -280,7 +324,7 @@ class LockActivity : Activity() {
             val cm = getSystemService(CAMERA_SERVICE) as CameraManager
             torchId = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
             cm.registerTorchCallback(object : CameraManager.TorchCallback() {
-                override fun onTorchModeChanged(id: String, enabled: Boolean) { if (id == torchId) { torchOn = enabled; flashBtn.invalidate() } }
+                override fun onTorchModeChanged(id: String, enabled: Boolean) { if (id == torchId) { torchOn = enabled; flashBtn?.invalidate() } }
             }, main)
         } catch (e: Exception) {}
     }
@@ -293,6 +337,130 @@ class LockActivity : Activity() {
     private fun openCamera() {
         try { startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (e: Exception) { unlockThen { try { startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (x: Exception) {} } }
+    }
+
+    private fun startAny(vararg list: Intent): Boolean {
+        for (i in list) try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true } catch (e: Exception) {}
+        return false
+    }
+
+    private fun pkgIntent(pkg: String): Intent = packageManager.getLaunchIntentForPackage(pkg) ?: Intent("none.$pkg")
+
+    private fun runControl(k: String) {
+        when (k) {
+            "flash" -> toggleTorch()
+            "camera" -> openCamera()
+            "timer" -> unlockThen { startAny(Intent(AlarmClock.ACTION_SHOW_TIMERS), Intent(AlarmClock.ACTION_SHOW_ALARMS), pkgIntent("com.sec.android.app.clockpackage")) }
+            "calc" -> unlockThen { startAny(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR), pkgIntent("com.sec.android.app.popupcalculator"), pkgIntent("com.google.android.calculator")) }
+            "recorder" -> unlockThen { startAny(pkgIntent("com.sec.android.app.voicenote"), Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION)) }
+        }
+    }
+
+    private fun ctlKind(side: String) = prefs.getString("lk_ctl_$side", if (side == "l") "flash" else "camera")!!
+
+    // 左下・右下のボタンを作る（編集中は − で外せて、空いたところは ＋ で選べる）
+    private fun buildControls() {
+        flashBtn = null
+        for ((side, box) in listOf("l" to ctlL, "r" to ctlR)) {
+            box.removeAllViews()
+            val k = ctlKind(side)
+            if (k == "none") {
+                if (editing) box.addView(object : View(this) {
+                    val pp = Paint(Paint.ANTI_ALIAS_FLAG)
+                    override fun onDraw(c: Canvas) {
+                        val r = width / 2f
+                        pp.style = Paint.Style.FILL; pp.color = Color.argb(70, 255, 255, 255); c.drawCircle(r, r, r, pp)
+                        Ios.glyph(c, "plus", r * 0.5f, r * 0.5f, r, Color.WHITE)
+                    }
+                }.apply { setOnClickListener { openControlSheet(side) } }, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER))
+                continue
+            }
+            val b = roundButton(k) { runControl(k) }
+            if (k == "flash") flashBtn = b
+            box.addView(b, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER))
+            if (editing) {
+                b.setOnTouchListener(null); b.setOnClickListener { openControlSheet(side) }
+                box.addView(object : View(this) {
+                    val pp = Paint(Paint.ANTI_ALIAS_FLAG)
+                    override fun onDraw(c: Canvas) {
+                        val r = width / 2f
+                        pp.style = Paint.Style.FILL; pp.color = Color.argb(235, 90, 90, 96); c.drawCircle(r, r, r, pp)
+                        pp.color = Color.WHITE; pp.strokeWidth = dpf(2.2f); pp.strokeCap = Paint.Cap.ROUND
+                        c.drawLine(r * 0.55f, r, r * 1.45f, r, pp)
+                    }
+                }.apply { setOnClickListener { prefs.edit().putString("lk_ctl_$side", "none").apply(); buildControls() } },
+                    FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.START))
+            }
+        }
+    }
+
+    private fun openControlSheet(side: String) {
+        openSheet(if (side == "l") "左下のボタン" else "右下のボタン") { box ->
+            val cur = ctlKind(side)
+            box.addView(chipRow(CONTROLS.map { (k, n) -> chip(n, k == cur) { prefs.edit().putString("lk_ctl_$side", k).apply(); buildControls(); closeSheet() } }))
+        }
+    }
+
+    // ========================================================
+    // 写真の色味
+    private fun filterMatrix(i: Int): ColorMatrix? {
+        val m = ColorMatrix()
+        fun lumRow(a: Int, b: Int): FloatArray { val k = (b - a) / 255f; return floatArrayOf(k * 0.299f, k * 0.587f, k * 0.114f, 0f, a.toFloat()) }
+        when (i) {
+            1 -> m.setSaturation(1.45f)
+            2 -> m.set(floatArrayOf(1.08f, 0f, 0f, 0f, 14f, 0f, 1.0f, 0f, 0f, 5f, 0f, 0f, 0.86f, 0f, -8f, 0f, 0f, 0f, 1f, 0f))
+            3 -> m.set(floatArrayOf(0.9f, 0f, 0f, 0f, -6f, 0f, 1.0f, 0f, 0f, 2f, 0f, 0f, 1.1f, 0f, 14f, 0f, 0f, 0f, 1f, 0f))
+            4 -> { m.setSaturation(0f); m.postConcat(ColorMatrix(floatArrayOf(1.2f, 0f, 0f, 0f, -22f, 0f, 1.2f, 0f, 0f, -22f, 0f, 0f, 1.2f, 0f, -22f, 0f, 0f, 0f, 1f, 0f))) }
+            5 -> m.set(lumRow(40, 255) + lumRow(30, 225) + lumRow(18, 180) + floatArrayOf(0f, 0f, 0f, 1f, 0f))
+            6 -> m.set(lumRow(10, 150) + lumRow(25, 205) + lumRow(70, 255) + floatArrayOf(0f, 0f, 0f, 1f, 0f))
+            7 -> { m.setSaturation(0.25f); m.postConcat(ColorMatrix(floatArrayOf(0.92f, 0f, 0f, 0f, 22f, 0f, 0.92f, 0f, 0f, 10f, 0f, 0f, 0.92f, 0f, 28f, 0f, 0f, 0f, 1f, 0f))) }
+            else -> return null
+        }
+        return m
+    }
+
+    private fun dimAmount() = if (prefs.getBoolean("lk_dim", true)) 0.18f else 0f
+
+    private fun applyFilter() {
+        val m = filterMatrix(prefs.getInt("lk_filter", 0))
+        wall.colorFilter = m?.let { ColorMatrixColorFilter(it) }
+        // 人物の切り抜きにも同じ色味と暗さをかける（時計のところだけ明るく見えないように）
+        val fm = ColorMatrix(m ?: ColorMatrix())
+        val k = 1f - dimAmount()
+        fm.postConcat(ColorMatrix().apply { setScale(k, k, k, 1f) })
+        clock.fgFilter = ColorMatrixColorFilter(fm)
+        clock.invalidate()
+    }
+
+    private fun shiftFilter(dir: Int) {
+        val i = (prefs.getInt("lk_filter", 0) + dir).coerceIn(0, FILTERS.size - 1)
+        if (i == prefs.getInt("lk_filter", 0)) return
+        prefs.edit().putInt("lk_filter", i).apply()
+        root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        wall.alpha = 0.55f; wall.animate().alpha(1f).setDuration(260).start()
+        applyFilter(); updateFilterLabel()
+    }
+
+    private fun updateFilterLabel() {
+        filterName?.text = FILTERS[prefs.getInt("lk_filter", 0).coerceIn(0, FILTERS.size - 1)]
+        filterDots?.invalidate()
+    }
+
+    // 奥行き：切り抜いた人物を、時計の位置に合わせる行列
+    private fun offsetIn(v: View, anc: View): FloatArray {
+        var x = 0f; var y = 0f; var cur: View? = v
+        while (cur != null && cur !== anc) { x += cur.left + cur.translationX; y += cur.top + cur.translationY; cur = cur.parent as? View }
+        return floatArrayOf(x, y)
+    }
+
+    private fun depthMatrix(): Matrix? {
+        val b = clock.fg ?: return null
+        val vw = wall.width.toFloat(); val vh = wall.height.toFloat()
+        if (vw <= 0f || vh <= 0f) return null
+        val s = maxOf(vw / b.width, vh / b.height)
+        val dx = (vw - b.width * s) / 2f; val dy = (vh - b.height * s) / 2f
+        val o = offsetIn(clock, stage); val w = offsetIn(wall, stage)
+        return Matrix().apply { setScale(s, s); postTranslate(dx + w[0] - o[0], dy + w[1] - o[1]) }
     }
 
     // ========================================================
@@ -345,15 +513,26 @@ class LockActivity : Activity() {
 
     private fun applyClockStyle() {
         val col = COLORS[prefs.getInt("lk_color", 0).coerceIn(0, COLORS.size - 1)]
-        clock.typeface = fontFor(prefs.getInt("lk_font", 0))
-        val base = if (prefs.getBoolean("lk_big", false) && prefs.getString("lk_widgets", "battery,weather,date")!!.isEmpty()) 120f else 96f
-        // 縦に伸ばす（iOS 26 の背の高い時計）：文字を大きくして、横だけ元の幅に縮める
-        val tall = TALL[prefs.getInt("lk_tall", 0).coerceIn(0, TALL.size - 1)]
-        clock.textSize = base * tall
-        clock.textScaleX = 1f / tall
-        clock.setTextColor(col)
-        clock.letterSpacing = -0.03f
+        clock.face = fontFor(prefs.getInt("lk_font", 0))
+        val base = if (prefs.getBoolean("lk_big", false) && widgetList().isEmpty()) 120f else 96f
+        clock.sizePx = dpf(base)
+        // 縦に伸ばす（iOS 26 の背の高い時計）
+        clock.stretch = tallNow()
+        clock.color = col
+        clock.glass = prefs.getInt("lk_cstyle", 0) == 1
         dateLine.setTextColor(if (col == COLORS.last()) col else Color.argb(235, Color.red(col), Color.green(col), Color.blue(col)))
+    }
+
+    private fun tallNow(): Float = if (prefs.contains("lk_tallf")) prefs.getFloat("lk_tallf", 1f) else TALL[prefs.getInt("lk_tall", 0).coerceIn(0, TALL.size - 1)]
+
+    // ウィジェットを時計の下に置くか、下のほうに置くか
+    private fun placeWidgetRow() {
+        (widgetRow.parent as? ViewGroup)?.removeView(widgetRow)
+        val bottom = prefs.getString("lk_wpos", "top") == "bottom"
+        if (bottom) bottomWidgets.addView(widgetRow, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL))
+        else (clock.parent as LinearLayout).addView(widgetRow, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+        val extra = if (bottom && widgetList().isNotEmpty()) dp(86) else 0
+        (notifCol.layoutParams as? FrameLayout.LayoutParams)?.let { it.bottomMargin = navH + dp(118) + extra; notifCol.layoutParams = it }
     }
 
     private fun nextAlarm(): String? = try {
@@ -402,6 +581,9 @@ class LockActivity : Activity() {
     private fun refreshWidgets() {
         if ((widgetList().contains("event") || prefs.getString("lk_inline", "") == "event") && System.currentTimeMillis() - eventLoadedAt > 5 * 60_000L) loadEvent()
         widgetRow.removeAllViews()
+        if (editing && widgetList().isEmpty()) widgetRow.addView(TextView(this).apply {
+            text = "＋ ウィジェットを追加"; textSize = 14f; setTypeface(font, Typeface.BOLD); setTextColor(Color.argb(220, 255, 255, 255)); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(260), dp(56)))
         for (k in widgetList()) {
             val v = LockWidget(this, k)
             widgetRow.addView(v, LinearLayout.LayoutParams(if (slots(k) == 2) dp(136) else dp(62), dp(62)).apply { setMargins(dp(5), 0, dp(5), 0) })
@@ -478,21 +660,59 @@ class LockActivity : Activity() {
     // 壁紙（ホームと同じ／ロック画面だけの写真）
     private fun applyWallpaper() {
         val w = resources.displayMetrics.widthPixels; val h = resources.displayMetrics.heightPixels + navH + statusH
+        val depthOn = prefs.getBoolean("lk_depth", true)
         thread {
             var bmp: Bitmap? = null
             val uri = if (prefs.getString("lk_wall", "home") == "photo") prefs.getString("lk_wall_uri", null) else prefs.getString("wall_uri", null)
             if (uri != null) try {
-                contentResolver.openInputStream(Uri.parse(uri))?.use { s -> bmp = BitmapFactory.decodeStream(s, null, BitmapFactory.Options().apply { inSampleSize = 2 }) }
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(Uri.parse(uri))?.use { s -> BitmapFactory.decodeStream(s, null, o) }
+                var smp = 1
+                while (maxOf(o.outWidth, o.outHeight) / smp > 1800) smp *= 2
+                contentResolver.openInputStream(Uri.parse(uri))?.use { s -> bmp = BitmapFactory.decodeStream(s, null, BitmapFactory.Options().apply { inSampleSize = smp }) }
             } catch (e: Exception) {}
             val b = bmp ?: Glass.renderPreset(w / 2, h / 2, ThemeClock.isLight(this, prefs.getInt("theme", 2)), prefs.getInt("wall_preset", 0))
-            runOnUiThread { wall.setImageBitmap(b) }
+            val fg = if (uri != null && bmp != null && depthOn) try { foreground(uri, b) } catch (e: Throwable) { null } else null
+            runOnUiThread { wall.setImageBitmap(b); clock.fg = fg; applyFilter() }
         }
-        dim.alpha = if (prefs.getBoolean("lk_dim", true)) 0.18f else 0f
+        dim.alpha = dimAmount()
+    }
+
+    // 写真から人物を切り抜く（端末の中だけで処理。一度作ったら保存して使い回す）
+    private fun foreground(uri: String, b: Bitmap): Bitmap? {
+        val key = "lk_fg_${uri.hashCode().toUInt()}_${b.width}x${b.height}"
+        val f = File(filesDir, "$key.png")
+        if (f.exists()) return BitmapFactory.decodeFile(f.path)
+        if (prefs.getBoolean("${key}_none", false)) return null
+        filesDir.listFiles()?.filter { it.name.startsWith("lk_fg_") }?.forEach { it.delete() }
+        val seg = Segmentation.getClient(SelfieSegmenterOptions.Builder().setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE).build())
+        try {
+            val mask = Tasks.await(seg.process(InputImage.fromBitmap(b, 0)), 40, TimeUnit.SECONDS)
+            val mw = mask.width; val mh = mask.height
+            val fb = mask.buffer.also { it.rewind() }.asFloatBuffer()
+            val w = b.width; val h = b.height
+            val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
+            var cnt = 0
+            for (y in 0 until h) {
+                val my = (y.toLong() * mh / h).toInt()
+                for (x in 0 until w) {
+                    val mx = (x.toLong() * mw / w).toInt()
+                    val a = ((fb.get(my * mw + mx) - 0.45f) / 0.3f).coerceIn(0f, 1f)
+                    val i = y * w + x
+                    if (a <= 0f) px[i] = 0 else { cnt++; px[i] = (px[i] and 0x00FFFFFF) or ((a * 255).toInt() shl 24) }
+                }
+            }
+            if (cnt < w * h / 100) { prefs.edit().putBoolean("${key}_none", true).apply(); return null }
+            val out = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+            try { f.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) {}
+            return out
+        } finally { try { seg.close() } catch (e: Exception) {} }
     }
 
     // ========================================================
     // カスタマイズ
-    private val keys = listOf("lk_font", "lk_color", "lk_big", "lk_tall", "lk_inline", "lk_widgets", "lk_wall", "lk_wall_uri", "lk_dim")
+    private val keys = listOf("lk_font", "lk_color", "lk_big", "lk_tall", "lk_tallf", "lk_cstyle", "lk_filter", "lk_ctl_l", "lk_ctl_r", "lk_wpos", "lk_depth",
+        "lk_inline", "lk_widgets", "lk_wall", "lk_wall_uri", "lk_dim")
 
     // 鍵がかかっているときは、先にロック解除してから（iPhone も顔認証のあとで編集）
     private fun requestEdit() {
@@ -509,7 +729,10 @@ class LockActivity : Activity() {
         editing = true
         snapshot = keys.associateWith { prefs.all[it] }
         notifCol.removeAllViews()
-        flashBtn.visibility = View.INVISIBLE; camBtn.visibility = View.INVISIBLE
+        buildControls(); refreshWidgets()
+        clock.editMode = true
+        clock.onTap = { openClockSheet() }
+        clock.onStretch = { v -> prefs.edit().putFloat("lk_tallf", v).apply() }
         stage.outlineProvider = object : ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dpf(44f)) } }
         stage.clipToOutline = true
         stage.animate().scaleX(0.86f).scaleY(0.86f).translationY(dpf(10f)).setDuration(380).setInterpolator(ease).start()
@@ -518,21 +741,35 @@ class LockActivity : Activity() {
             v.background = GradientDrawable().apply { cornerRadius = dpf(16f); setColor(Color.argb(30, 255, 255, 255)); setStroke(dp(1), Color.argb(170, 255, 255, 255)) }
         }
         dateLine.setOnClickListener { openInlineSheet() }
-        clock.setOnClickListener { openClockSheet() }
         widgetRow.setOnClickListener { openWidgetSheet() }
-        // 上：キャンセル・完了 ／ 下：壁紙
+        // 上：キャンセル・壁紙・完了 ／ 下：色味の名前と点（左右にはらって切り替え）
         val bar = FrameLayout(this)
-        fun pill(t: String, bold: Boolean, act: () -> Unit) = TextView(this).apply {
-            text = t; textSize = 16f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setPadding(dp(18), dp(8), dp(18), dp(8))
-            typeface = Typeface.create(font, if (bold) Typeface.BOLD else Typeface.NORMAL)
-            background = GradientDrawable().apply { cornerRadius = dpf(20f); setColor(Color.argb(if (bold) 255 else 90, if (bold) 10 else 60, if (bold) 132 else 60, if (bold) 255 else 64)) }
+        fun pill(t: String, kind: Int, act: () -> Unit) = TextView(this).apply {
+            text = t; textSize = 15f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setPadding(dp(16), dp(7), dp(16), dp(7))
+            typeface = Typeface.create(font, if (kind == 1) Typeface.BOLD else Typeface.NORMAL)
+            background = GradientDrawable().apply {
+                cornerRadius = dpf(20f)
+                setColor(if (kind == 1) Color.argb(200, 60, 140, 255) else Color.argb(120, 110, 110, 118))
+                setStroke(dp(1), Color.argb(90, 255, 255, 255))
+            }
             setOnClickListener { act() }
         }
-        bar.addView(pill("キャンセル", false) { exitEdit(save = false) }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(dp(16), statusH + dp(4), 0, 0) })
-        bar.addView(pill("完了", true) { exitEdit(save = true) }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, statusH + dp(4), dp(16), 0) })
-        bar.addView(pill("壁紙", false) { openWallSheet() }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = navH + dp(18) })
-        bar.addView(TextView(this).apply { text = "カスタマイズ"; textSize = 13f; setTextColor(Color.argb(170, 255, 255, 255)); typeface = font; gravity = Gravity.CENTER },
-            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = statusH + dp(12) })
+        bar.addView(pill("キャンセル", 0) { exitEdit(save = false) }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(dp(16), statusH + dp(4), 0, 0) })
+        bar.addView(pill("完了", 1) { exitEdit(save = true) }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, statusH + dp(4), dp(16), 0) })
+        bar.addView(pill("壁紙", 0) { openWallSheet() }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = statusH + dp(4) })
+        val nameV = TextView(this).apply { textSize = 15f; setTypeface(font, Typeface.BOLD); setTextColor(Color.WHITE); gravity = Gravity.CENTER; setShadowLayer(dpf(4f), 0f, 0f, Color.argb(90, 0, 0, 0)) }
+        val dots = object : View(this) {
+            val pp = Paint(Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(c: Canvas) {
+                val n = FILTERS.size; val cur = prefs.getInt("lk_filter", 0); val gap = dpf(11f)
+                val x0 = width / 2f - gap * (n - 1) / 2f
+                for (i in 0 until n) { pp.color = if (i == cur) Color.WHITE else Color.argb(110, 255, 255, 255); c.drawCircle(x0 + gap * i, height / 2f, dpf(3.2f), pp) }
+            }
+        }
+        bar.addView(nameV, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = navH + dp(40) })
+        bar.addView(dots, FrameLayout.LayoutParams(dp(120), dp(12), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = navH + dp(22) })
+        filterName = nameV; filterDots = dots
+        updateFilterLabel()
         root.addView(bar, FrameLayout.LayoutParams(-1, -1))
         bar.alpha = 0f; bar.animate().alpha(1f).setDuration(250).start()
         editBar = bar
@@ -543,15 +780,17 @@ class LockActivity : Activity() {
         closeSheet()
         if (!save) {
             val e = prefs.edit()
-            for ((k, v) in snapshot) when (v) { null -> e.remove(k); is Int -> e.putInt(k, v); is Boolean -> e.putBoolean(k, v); is String -> e.putString(k, v); else -> {} }
+            for ((k, v) in snapshot) when (v) { null -> e.remove(k); is Int -> e.putInt(k, v); is Boolean -> e.putBoolean(k, v); is String -> e.putString(k, v); is Float -> e.putFloat(k, v); else -> {} }
             e.apply()
         }
         editing = false
         editBar?.let { b -> b.animate().alpha(0f).setDuration(180).withEndAction { root.removeView(b) }.start() }; editBar = null
         stage.animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(360).setInterpolator(ease).withEndAction { stage.clipToOutline = false }.start()
-        for (v in listOf<View>(dateLine, clock, widgetRow)) { v.background = null; v.setOnClickListener(null); v.isClickable = false }
-        flashBtn.visibility = View.VISIBLE; camBtn.visibility = View.VISIBLE
-        applyWallpaper(); refreshAll()
+        for (v in listOf<View>(dateLine, widgetRow)) { v.background = null; v.setOnClickListener(null); v.isClickable = false }
+        clock.background = null; clock.editMode = false; clock.onTap = null; clock.onStretch = null
+        filterName = null; filterDots = null
+        buildControls(); placeWidgetRow()
+        applyWallpaper(); applyClockStyle(); refreshAll()
         // 設定から開いた編集なら、終わったら閉じる
         if (intent?.getBooleanExtra(EXTRA_EDIT, false) == true) main.postDelayed({ finishQuiet() }, 380)
     }
@@ -619,6 +858,10 @@ class LockActivity : Activity() {
                     setOnClickListener { prefs.edit().putInt("lk_font", i).apply(); applyClockStyle(); openClockSheet() }
                 }
             }))
+            box.addView(label("スタイル"))
+            val st = prefs.getInt("lk_cstyle", 0)
+            box.addView(chipRow(listOf(chip("ふつう", st == 0) { prefs.edit().putInt("lk_cstyle", 0).apply(); applyClockStyle(); openClockSheet() },
+                chip("ガラス", st == 1) { prefs.edit().putInt("lk_cstyle", 1).apply(); applyClockStyle(); openClockSheet() })))
             box.addView(label("色"))
             val csel = prefs.getInt("lk_color", 0)
             box.addView(chipRow(COLORS.mapIndexed { i, c ->
@@ -632,10 +875,11 @@ class LockActivity : Activity() {
             val big = prefs.getBoolean("lk_big", false)
             box.addView(chipRow(listOf(chip("標準", !big) { prefs.edit().putBoolean("lk_big", false).apply(); applyClockStyle(); openClockSheet() },
                 chip("大きい", big) { prefs.edit().putBoolean("lk_big", true).apply(); applyClockStyle(); openClockSheet() })))
-            box.addView(label("縦の長さ"))
-            val tsel = prefs.getInt("lk_tall", 0)
+            box.addView(label("縦の長さ（時計の下のふちを引っぱっても変えられます）"))
+            val now = tallNow()
+            val tsel = TALL.indices.minByOrNull { abs(TALL[it] - now) } ?: 0
             box.addView(chipRow(listOf("標準", "少し", "長い", "最大").mapIndexed { i, n ->
-                chip(n, i == tsel) { prefs.edit().putInt("lk_tall", i).apply(); applyClockStyle(); openClockSheet() }
+                chip(n, i == tsel && abs(TALL[i] - now) < 0.08f) { prefs.edit().putFloat("lk_tallf", TALL[i]).apply(); applyClockStyle(); openClockSheet() }
             }))
         }
     }
@@ -656,6 +900,10 @@ class LockActivity : Activity() {
             else box.addView(chipRow(list.mapIndexed { i, k -> chip("− " + (WIDGETS.firstOrNull { it.first == k }?.second ?: k), true) {
                 list.removeAt(i); prefs.edit().putString("lk_widgets", list.joinToString(",")).apply(); refreshWidgets(); openWidgetSheet()
             } }))
+            box.addView(label("置く場所"))
+            val bottom = prefs.getString("lk_wpos", "top") == "bottom"
+            box.addView(chipRow(listOf(chip("時計の下", !bottom) { prefs.edit().putString("lk_wpos", "top").apply(); placeWidgetRow(); openWidgetSheet() },
+                chip("下のほう", bottom) { prefs.edit().putString("lk_wpos", "bottom").apply(); placeWidgetRow(); openWidgetSheet() })))
             box.addView(label("追加する（丸は1枠・横長は2枠、合わせて4枠まで）"))
             box.addView(chipRow(WIDGETS.filter { it.first !in list }.map { (k, n) ->
                 chip("＋ $n", false) {
@@ -679,6 +927,14 @@ class LockActivity : Activity() {
             val dm = prefs.getBoolean("lk_dim", true)
             box.addView(chipRow(listOf(chip("少し暗くする", dm) { prefs.edit().putBoolean("lk_dim", true).apply(); applyWallpaper(); openWallSheet() },
                 chip("そのまま", !dm) { prefs.edit().putBoolean("lk_dim", false).apply(); applyWallpaper(); openWallSheet() })))
+            box.addView(label("奥行き（写真の人物を時計の前に出す）"))
+            val dp0 = prefs.getBoolean("lk_depth", true)
+            box.addView(chipRow(listOf(chip("オン", dp0) { prefs.edit().putBoolean("lk_depth", true).apply(); applyWallpaper(); openWallSheet() },
+                chip("オフ", !dp0) { prefs.edit().putBoolean("lk_depth", false).apply(); applyWallpaper(); openWallSheet() })))
+            box.addView(TextView(this).apply {
+                text = "人が写っている写真のときに効きます。写真の色味は、編集中に左右にはらって変えられます。"
+                textSize = 12f; typeface = font; setTextColor(Color.argb(150, 255, 255, 255)); setPadding(dp(2), dp(8), 0, 0)
+            })
         }
     }
 

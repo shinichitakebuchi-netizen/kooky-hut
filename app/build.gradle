@@ -11,8 +11,8 @@ android {
         applicationId "com.kooky.hut"
         minSdk 26
         targetSdk 34
-        versionCode 28
-        versionName "2.9.2"
+        versionCode 29
+        versionName "3.0.0"
     }
 
     signingConfigs {
@@ -40,5 +40,6 @@ android {
 }
 
 dependencies {
-    // 標準フレームワークだけで動くので追加依存なし
+    // ロック画面の「奥行き」：写真から人物を切り抜く（端末の中だけで動く ML Kit）
+    implementation 'com.google.mlkit:segmentation-selfie:16.0.0-beta6'
 }
