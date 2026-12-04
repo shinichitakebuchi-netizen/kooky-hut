@@ -737,14 +737,18 @@ class MainActivity : Activity() {
         statusBar.visibility = if (iosBar && !editMode) View.VISIBLE else View.GONE
     }
 
-    private fun gridTop() = statusH + dp(6)
+    // ホームのマス：上はステータスバーの下、下は検索ボタンの上。その間に6段。
+    // 縦長の画面で段の間が開きすぎないよう、1段の高さは「横の1列」の1.08倍まで。余りは上下に半分ずつ
+    private fun availTop() = statusH + dp(8)
+    private fun availBottom() = pillTopY() - dp(8)
     private fun pillTopY() = root.height - (navInset + dp(6) + dockH + dp(12) + pillH)
-    private fun cellH() = (pillTopY() - dp(6) - gridTop()) / 6f
+    private fun cellH() = minOf((availBottom() - availTop()) / 6f, cw * 1.08f)
+    private fun gridTop() = availTop() + ((availBottom() - availTop()) - cellH() * 6) / 2
     private fun dockTopY() = root.height - (navInset + dp(6) + dockH)
     private fun widgetPx(k: String): Pair<Int, Int> = when (wSize(k)) {
-        "m" -> mediumW to smallW
-        "l" -> mediumW to (cellH() * 2 + smallW).toInt()
-        else -> smallW to smallW
+        "m" -> mediumW to (cellH() + iconPx).toInt()
+        "l" -> mediumW to (cellH() * 3 + iconPx).toInt()
+        else -> smallW to (cellH() + iconPx).toInt()
     }
 
     private fun buildHomePage(places: List<Place>): View {
