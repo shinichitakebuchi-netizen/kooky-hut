@@ -46,6 +46,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -557,6 +558,7 @@ class LockActivity : Activity() {
 
     // ---------- 下から出る板 ----------
     private fun openSheet(title: String, fill: (LinearLayout) -> Unit) {
+        val reopen = sheet != null   // 選び直しで開き直すときは、下から出てくる動きをしない
         closeSheet()
         val fl = FrameLayout(this).apply { setOnClickListener { closeSheet() } }
         val box = LinearLayout(this).apply {
@@ -567,9 +569,17 @@ class LockActivity : Activity() {
             LinearLayout.LayoutParams(dp(36), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) })
         box.addView(TextView(this).apply { text = title; textSize = 17f; setTypeface(font, Typeface.BOLD); setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12)) })
         fill(box)
-        fl.addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // 中身が多くても画面からはみ出さない（はみ出す分はスクロール）
+        val sc = object : ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) {
+                val max = (resources.displayMetrics.heightPixels * 0.8f).toInt()
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(minOf(max, MeasureSpec.getSize(h)), MeasureSpec.AT_MOST))
+            }
+        }.apply { isVerticalScrollBarEnabled = false; isFillViewport = false; background = box.background; addView(box) }
+        box.background = null
+        fl.addView(sc, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         root.addView(fl, FrameLayout.LayoutParams(-1, -1))
-        box.translationY = dpf(400f); box.animate().translationY(0f).setDuration(320).setInterpolator(ease).start()
+        if (!reopen) { sc.translationY = dpf(400f); sc.animate().translationY(0f).setDuration(320).setInterpolator(ease).start() }
         sheet = fl
     }
 
@@ -587,7 +597,12 @@ class LockActivity : Activity() {
     private fun chipRow(views: List<View>): View {
         val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        views.forEach { row.addView(it, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }) }
+        // 色の丸のように大きさを決めてある部品は、その大きさのまま並べる（-2 にすると縦いっぱいに伸びて下が全部押し出される）
+        views.forEach {
+            val lp = (it.layoutParams as? LinearLayout.LayoutParams)?.let { o -> LinearLayout.LayoutParams(o.width, o.height) } ?: LinearLayout.LayoutParams(-2, -2)
+            lp.rightMargin = dp(8); lp.gravity = Gravity.CENTER_VERTICAL
+            row.addView(it, lp)
+        }
         hs.addView(row)
         return hs
     }
