@@ -1380,7 +1380,7 @@ class MainActivity : Activity() {
             apps[key]?.shortcutId != null -> iosAlert("“${labelOf(key)}”を削除しますか？", null,
                 listOf(Triple("削除", 2) { unpin(key) }, Triple("キャンセル", 1) {}))
             else -> iosAlert("“${labelOf(key)}”を削除しますか？", "Appを削除すると、そのデータも削除されます。ホーム画面から取り除くと、AppはApp ライブラリに残ります。",
-                listOf(Triple("Appを削除", 2) { apps[key]?.let { safeStart(Intent(Intent.ACTION_DELETE, Uri.parse("package:${it.pkg}"))) } },
+                listOf(Triple("Appを削除", 2) { apps[key]?.let { uninstall(it.pkg) } },
                     Triple("ホーム画面から取り除く", 0) { removeFromHome(key) },
                     Triple("キャンセル", 1) {}))
         }
@@ -1994,6 +1994,19 @@ class MainActivity : Activity() {
         }
     }
 
+    // アンインストール（Android 9 以降は REQUEST_DELETE_PACKAGES の許可が要る。無いと何も起きない）
+    // 最初から入っているアプリ（消せないもの）は、アプリ情報の画面を開いて「無効にする」を選べるようにする
+    private fun uninstall(pkg: String) {
+        val sys = try { (packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM) != 0 } catch (e: Exception) { false }
+        val upd = try { (packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0 } catch (e: Exception) { false }
+        if (sys && !upd) {
+            Toast.makeText(this, "最初から入っているAppは削除できないため、アプリ情報を開きます", Toast.LENGTH_SHORT).show()
+            safeStart(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))); return
+        }
+        try { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (e: Exception) { safeStart(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))) }
+    }
+
     private fun safeStart(i: Intent) {
         try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) {
             Toast.makeText(this, "開けませんでした", Toast.LENGTH_SHORT).show()
@@ -2092,7 +2105,7 @@ class MainActivity : Activity() {
             })
             g.add(MItem("Appの情報", "info") { try { la.startAppDetailsActivity(app.comp, me, null, null) } catch (e: Exception) {} })
             g.add(MItem("Appを削除", "minus", red = true) {
-                if (fromLibrary) safeStart(Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.pkg}"))) else askRemove(key)
+                if (fromLibrary) uninstall(app.pkg) else askRemove(key)
             })
             groups.add(g)
         }
