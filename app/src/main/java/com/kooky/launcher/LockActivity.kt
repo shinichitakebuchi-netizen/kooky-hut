@@ -91,6 +91,7 @@ class LockActivity : Activity() {
     private lateinit var clock: LockClock
     private lateinit var widgetRow: LinearLayout
     private lateinit var notifCol: LinearLayout
+    private var media: LockMedia? = null
     private var flashBtn: View? = null
     private lateinit var ctlL: FrameLayout
     private lateinit var ctlR: FrameLayout
@@ -166,6 +167,7 @@ class LockActivity : Activity() {
             Weather.load(this) { try { refreshAll() } catch (e: Throwable) { fail(e) } }
             content.translationY = 0f; content.alpha = 1f
             refreshAll()
+            media?.start()
         } catch (e: Throwable) { fail(e) }
     }
 
@@ -173,6 +175,7 @@ class LockActivity : Activity() {
         super.onPause()
         try { unregisterReceiver(rx) } catch (e: Exception) {}
         NotificationService.lockChange = null
+        media?.stop()
     }
 
     @Deprecated("Deprecated in Java")
@@ -261,6 +264,8 @@ class LockActivity : Activity() {
         bottomWidgets = FrameLayout(this)
         content.addView(bottomWidgets, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = navH + dp(112) })
         notifCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // 再生中の音楽・動画（ロックを外さずに操作できる）
+        media = LockMedia(this, font) { pi -> unlockThen { sendPI(pi) } }
         content.addView(notifCol, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), navH + dp(118)) })
 
         ctlL = FrameLayout(this).apply { clipChildren = false }
@@ -635,7 +640,8 @@ class LockActivity : Activity() {
     private fun refreshNotifs() {
         notifCol.removeAllViews()
         if (editing) return
-        val items = NotificationService.items.take(3)
+        media?.let { m -> (m.parent as? ViewGroup)?.removeView(m); notifCol.addView(m, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }) }
+        val items = NotificationService.items.take(if (media?.visibility == View.VISIBLE) 2 else 3)
         for (it in items) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12))

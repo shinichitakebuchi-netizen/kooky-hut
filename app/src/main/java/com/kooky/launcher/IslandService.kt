@@ -85,6 +85,9 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var msm: MediaSessionManager? = null
     private var controller: MediaController? = null
     private var playing = false
+    // 一時停止した時刻（一時停止のあいだもアイランドに残して、長押しで再生し直せるようにする。15分たったら消す）
+    private var pausedAt = 0L
+    private var pausedState = false
     private var mTitle = ""; private var mArtist = ""; private var mArt: Bitmap? = null; private var artColor = Color.WHITE
     private var mDuration = 0L; private var mPos = 0L; private var mPosAt = 0L; private var mSpeed = 1f
 
@@ -246,6 +249,9 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val c = controller
         val st = c?.playbackState
         playing = st?.state == PlaybackState.STATE_PLAYING || st?.state == PlaybackState.STATE_BUFFERING
+        val wasPaused = pausedState
+        pausedState = !playing && st?.state == PlaybackState.STATE_PAUSED
+        if (pausedState && !wasPaused) { pausedAt = SystemClock.elapsedRealtime(); main.postDelayed({ render() }, PAUSE_KEEP + 500) }
         val md = c?.metadata
         mTitle = md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: ""
         mArtist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) ?: ""
@@ -274,6 +280,7 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     }
 
     // ---------- いま続いていることの一覧 ----------
+    private val PAUSE_KEEP = 15 * 60 * 1000L
     private fun musicId() = "music:${controller?.packageName}:$mTitle"
 
     private fun activities(): List<Act> {
@@ -281,7 +288,8 @@ class IslandService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val lives = if (on("island_live")) NotificationService.live else emptyList()
         // 通話がいちばん先、次に音楽、そのあとナビ・タイマー・進み具合
         for (l in lives) if (l.call) out.add(Act("live:${l.key}", "call", l))
-        if (on("island_music") && controller != null && playing && mTitle.isNotEmpty()) out.add(Act(musicId(), "music", null))
+        val keepPaused = pausedState && SystemClock.elapsedRealtime() - pausedAt < PAUSE_KEEP
+        if (on("island_music") && controller != null && (playing || keepPaused) && mTitle.isNotEmpty()) out.add(Act(musicId(), "music", null))
         for (l in lives) if (!l.call) out.add(Act("live:${l.key}", when { l.nav -> "nav"; l.chrono -> "chrono"; l.max > 0 -> "progress"; else -> "other" }, l))
         val ids = out.map { it.id }.toSet()
         hiddenIds.retainAll(ids)
