@@ -260,6 +260,8 @@ class StackFrame(context: Context) : FrameLayout(context) {
     fun start() {
         curView?.let { removeView(it) }
         val v = builder?.invoke(index) ?: return
+        v.animate().cancel(); (v.parent as? android.view.ViewGroup)?.removeView(v)
+        v.alpha = 1f; v.translationY = 0f
         curView = v
         addView(v, 0, LayoutParams(-1, -1))
     }
@@ -271,11 +273,18 @@ class StackFrame(context: Context) : FrameLayout(context) {
         val ni = (index + dir + count) % count
         val old = curView
         val nv = b(ni)
+        // 同じウィジェットが使い回されることがあるので、前の動きを止めて、透明度と位置を元に戻してから入れる
+        // （これをしないと、続けてスライドしたときに半透明のまま残る）
+        nv.animate().cancel(); old?.animate()?.cancel()
+        (nv.parent as? android.view.ViewGroup)?.removeView(nv)
+        nv.alpha = 1f
         addView(nv, LayoutParams(-1, -1))
         val h = height.toFloat()
         nv.translationY = h * dir
-        nv.animate().translationY(0f).setDuration(320).setInterpolator(android.view.animation.PathInterpolator(0.25f, 1f, 0.35f, 1f)).start()
-        old?.animate()?.translationY(-h * dir)?.alpha(0.4f)?.setDuration(320)?.withEndAction { removeView(old) }?.start()
+        nv.animate().translationY(0f).alpha(1f).setDuration(320).setInterpolator(android.view.animation.PathInterpolator(0.25f, 1f, 0.35f, 1f)).start()
+        if (old != null && old !== nv) old.animate().translationY(-h * dir).alpha(0.4f).setDuration(320).withEndAction {
+            if (old !== curView) { removeView(old); old.alpha = 1f; old.translationY = 0f }
+        }.start()
         curView = nv; index = ni
         onIndex?.invoke(ni)
         performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -305,7 +314,7 @@ class StackFrame(context: Context) : FrameLayout(context) {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val dy = ev.y - sy
                     if (abs(dy) > 34 * d && ev.actionMasked == MotionEvent.ACTION_UP) go(if (dy < 0) 1 else -1)
-                    else curView?.animate()?.translationY(0f)?.setDuration(200)?.start()
+                    else curView?.animate()?.translationY(0f)?.alpha(1f)?.setDuration(200)?.start()
                     vertical = false
                 }
             }
